@@ -26,15 +26,15 @@
 
 namespace configuration
 {
-    inline constexpr auto DEFAULT_CONFIG_PATH = "./config.json";
+    inline constexpr auto default_config_path = "./config.json";
 
-    class Configuration
+    class configuration
     {
     public:
-        Configuration() = default;
+        configuration() = default;
 
-        explicit Configuration(const std::string_view config_path)
-            : config_path{config_path}
+        explicit configuration(const std::string_view config_path)
+            : config_path_{config_path}
         {
             load();
         }
@@ -43,7 +43,7 @@ namespace configuration
         // if the key is absent. Throws std::runtime_error if the key exists but
         // cannot be converted to T.
         //
-        // For struct types: T must either inherit Reflectable<T> or be supported
+        // For struct types: T must either inherit reflectable<T> or be supported
         // by nlohmann directly (e.g. via NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE).
         template <typename T>
         [[nodiscard]] T get(const std::string_view key, T default_value = {}) const
@@ -81,7 +81,7 @@ namespace configuration
         template <typename T>
         void set(const std::string_view key, T const& value)
         {
-            nlohmann::json* current = &json;
+            nlohmann::json* current = &json_;
             std::size_t pos = 0;
 
             while (pos < key.size())
@@ -119,7 +119,7 @@ namespace configuration
         // Saves the current JSON state to the config file.
         void save() const
         {
-            save_as(config_path);
+            save_as(config_path_);
         }
 
         // Saves the current JSON state to a different path.
@@ -130,7 +130,7 @@ namespace configuration
             {
                 throw std::runtime_error{"Cannot open configuration file for writing: " + std::string(path)};
             }
-            file << json.dump(4);
+            file << json_.dump(4);
         }
 
     private:
@@ -160,7 +160,7 @@ namespace configuration
                 return nullptr;
             }
 
-            nlohmann::json const* current = &json;
+            nlohmann::json const* current = &json_;
             std::size_t pos = 0;
 
             while (pos < key.size())
@@ -192,25 +192,25 @@ namespace configuration
 
         void load()
         {
-            std::ifstream file{config_path};
+            std::ifstream file{config_path_};
             if (!file.is_open())
             {
-                throw std::runtime_error{"Cannot open configuration file: " + config_path};
+                throw std::runtime_error{"Cannot open configuration file: " + config_path_};
             }
             try
             {
-                json = nlohmann::json::parse(file);
+                json_ = nlohmann::json::parse(file);
             }
             catch (nlohmann::json::parse_error const& e)
             {
                 throw std::runtime_error{
-                    "JSON parse error in '" + config_path + "': " + e.what()
+                    "JSON parse error in '" + config_path_ + "': " + e.what()
                 };
             }
         }
 
-        std::string config_path;
-        nlohmann::json json = nlohmann::json::object();
+        std::string config_path_;
+        nlohmann::json json_ = nlohmann::json::object();
     };
 } // namespace configuration
 

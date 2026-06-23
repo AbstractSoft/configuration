@@ -39,7 +39,7 @@ cd cmake-build-debug && ctest --output-on-failure
 ## Structure
 
 - `include/configuration.hpp` — Configuration class (flat key-value lookup with dot notation, private `convert<T>()` helper)
-- `include/field_reflection.hpp` — Reflectable CRTP base + Field descriptor for typed objects + `HasFields` concept
+- `include/field_reflection.hpp` — reflectable CRTP base + field descriptor for typed objects + `has_fields` concept
 - `tests/configuration_test.cpp` — unit tests (synthetic JSON, temp files)
 - `CMakeLists.txt` — CMake 3.27+, FetchContent for nlohmann/json v3.11.3 + GoogleTest v1.14.0
 - `.clang-tidy` — minimal check set (defaults cleared)
@@ -50,14 +50,14 @@ cd cmake-build-debug && ctest --output-on-failure
 
 ## Coding Conventions
 
-- Internal identifiers (member variables, template parameters, test fixture classes) use `snake_case`.
+- Internal identifiers (member variables use `snake_case_`, template parameters use `snake_case`, test fixture classes use `snake_case`).
 - Public API names (classes, concepts, type aliases) use `PascalCase`.
 
 ## Gotchas
 
 - `compile_commands.json` is gitignored — copy from `cmake-build-debug/compile_commands.json` after regenerating CMake.
 - The library is header-only — no `src/` directory needed.
-- Typed structs must inherit `Reflectable<T>` and define `static constexpr auto fields()` returning a tuple of `Field{...}` descriptors.
+- Typed structs must inherit `reflectable<T>` and define `static constexpr auto fields()` returning a tuple of `field{...}` descriptors.
 - Field names must be string literals (static storage duration) — passing a temporary `std::string` will cause a dangling `std::string_view`.
 - The library is read-only — no persistence methods.
 - `std::filesystem::unique_path()` is not implemented in Apple libc++ — use `std::atomic<int>` counter for test directory uniqueness instead.

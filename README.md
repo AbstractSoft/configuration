@@ -6,7 +6,7 @@ A header-only C++23 configuration library with compile-time reflection.
 
 - **Lazy loading** — JSON file parsed on first access, then cached in memory.
 - **Dot-separated keys** — access nested JSON values with `config.get<int>("server.port")`.
-- **Typed objects via reflection** — define structs with `Reflectable<T>` and `fields()` to automatically map JSON to C++ types.
+- **Typed objects via reflection** — define structs with `reflectable<T>` and `fields()` to automatically map JSON to C++ types.
 - **Partial JSON support** — missing fields keep their C++ default values instead of throwing.
 - **Three query APIs** — `get<T>()` with default, `try_get<T>()` returning `std::optional<T>`, and `has()` to check key existence.
 - **Rich error messages** — field-level errors include the field name for easy debugging.
@@ -49,7 +49,7 @@ if (config.has("server.host")) { ... }
 ```cpp
 #include "field_reflection.hpp"
 
-struct Server : Reflectable<Server>
+struct Server : reflectable<Server>
 {
     std::string host = "127.0.0.1";
     int port = 8080;
@@ -57,8 +57,8 @@ struct Server : Reflectable<Server>
     static constexpr auto fields()
     {
         return std::tuple{
-            Field{"host", &Server::host},
-            Field{"port", &Server::port}
+            field{"host", &Server::host},
+            field{"port", &Server::port}
         };
     }
 };
@@ -71,7 +71,7 @@ auto server = config.get<Server>("server");
 ### Nested reflectable types
 
 ```cpp
-struct Application : Reflectable<Application>
+struct Application : reflectable<Application>
 {
     Server server;
     Cache cache;
@@ -79,8 +79,8 @@ struct Application : Reflectable<Application>
     static constexpr auto fields()
     {
         return std::tuple{
-            Field{"server", &Application::server},
-            Field{"cache", &Application::cache}
+            field{"server", &Application::server},
+            field{"cache", &Application::cache}
         };
     }
 };

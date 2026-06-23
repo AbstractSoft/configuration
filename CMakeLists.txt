@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.27)
+cmake_minimum_required(VERSION 3.5)
 project(configuration VERSION 1.0.3 LANGUAGES CXX)
 
 set(CMAKE_PROJECT_HOMEPAGE_URL "https://github.com/AbstractSoft/configuration")
@@ -54,8 +54,8 @@ add_dependencies(${PROJECT_NAME} create_output_dir)
 add_library(${PROJECT_NAME}::${PROJECT_NAME} ALIAS ${PROJECT_NAME})
 
 target_sources(${PROJECT_NAME} INTERFACE
-        include/configuration.hpp
-        include/field_reflection.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/include/configuration.hpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/include/field_reflection.hpp
 )
 
 target_include_directories(${PROJECT_NAME}

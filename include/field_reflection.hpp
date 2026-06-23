@@ -28,15 +28,15 @@
 // name must point to a string with static storage duration (e.g., a string literal).
 // Passing a temporary std::string will cause a dangling std::string_view.
 template <typename T, typename member_t>
-struct Field
+struct field
 {
     std::string_view name;
     member_t T::* ptr;
 };
 
-// Deduction guide so Field{"name", &Struct::member} just works.
+// Deduction guide so field{"name", &Struct::member} just works.
 template <typename T, typename member_t>
-Field(std::string_view, member_t T::*) -> Field<T, member_t>;
+field(std::string_view, member_t T::*) -> field<T, member_t>;
 
 namespace detail
 {
@@ -46,11 +46,11 @@ namespace detail
     };
 
     template <typename T, typename member_t>
-    struct is_field<Field<T, member_t>> : std::true_type
+    struct is_field<field<T, member_t>> : std::true_type
     {
     };
 
-    // Checks that fields() returns a tuple whose every element is a Field.
+    // Checks that fields() returns a tuple whose every element is a field.
     template <typename T>
     constexpr bool has_valid_fields()
     {
@@ -70,17 +70,17 @@ namespace detail
 } // namespace detail
 
 template <typename T>
-concept HasFields = detail::has_valid_fields<T>();
+concept has_fields = detail::has_valid_fields<T>();
 
 // CRTP base: injects ADL-visible from_json/to_json as friend functions,
 // scoped to the derived type. Derived must define static constexpr fields().
 template <typename Derived>
-struct Reflectable
+struct reflectable
 {
     friend void from_json(nlohmann::json const& j, Derived& obj)
     {
-        static_assert(HasFields<Derived>,
-            "Derived must define static constexpr auto fields() returning a tuple of Field descriptors");
+        static_assert(has_fields<Derived>,
+            "Derived must define static constexpr auto fields() returning a tuple of field descriptors");
 
         std::apply([&](auto const&... field)
         {
@@ -96,7 +96,7 @@ struct Reflectable
                     catch (nlohmann::json::exception const& e)
                     {
                         throw std::runtime_error{
-                            std::string{"Field '"} +
+                            std::string{"field '"} +
                             std::string{field.name} + "': " + e.what()
                         };
                     }

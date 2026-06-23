@@ -31,7 +31,7 @@ namespace fs = std::filesystem;
 // Section structs — fields() is the only obligation; serialization is inherited
 // ---------------------------------------------------------------------------
 
-struct Cache : Reflectable<Cache>
+struct Cache : reflectable<Cache>
 {
     bool enabled = true;
     std::string path = "./cache.db";
@@ -40,14 +40,14 @@ struct Cache : Reflectable<Cache>
     [[maybe_unused]] static constexpr auto fields()
     {
         return std::tuple{
-            Field{"enabled", &Cache::enabled},
-            Field{"path", &Cache::path},
-            Field{"default_ttl_seconds", &Cache::default_ttl_seconds}
+            field{"enabled", &Cache::enabled},
+            field{"path", &Cache::path},
+            field{"default_ttl_seconds", &Cache::default_ttl_seconds}
         };
     }
 };
 
-struct Server : Reflectable<Server>
+struct Server : reflectable<Server>
 {
     std::string host = "127.0.0.1";
     int port = 8080;
@@ -55,13 +55,13 @@ struct Server : Reflectable<Server>
     [[maybe_unused]] static constexpr auto fields()
     {
         return std::tuple{
-            Field{"host", &Server::host},
-            Field{"port", &Server::port}
+            field{"host", &Server::host},
+            field{"port", &Server::port}
         };
     }
 };
 
-struct Account : Reflectable<Account>
+struct Account : reflectable<Account>
 {
     std::string name;
     std::string imap_server;
@@ -73,17 +73,17 @@ struct Account : Reflectable<Account>
     [[maybe_unused]] static constexpr auto fields()
     {
         return std::tuple{
-            Field{"name", &Account::name},
-            Field{"imap_server", &Account::imap_server},
-            Field{"port", &Account::port},
-            Field{"username", &Account::username},
-            Field{"password", &Account::password},
-            Field{"save_folder", &Account::save_folder}
+            field{"name", &Account::name},
+            field{"imap_server", &Account::imap_server},
+            field{"port", &Account::port},
+            field{"username", &Account::username},
+            field{"password", &Account::password},
+            field{"save_folder", &Account::save_folder}
         };
     }
 };
 
-struct Application : Reflectable<Application>
+struct Application : reflectable<Application>
 {
     Server server;
     Cache cache;
@@ -91,8 +91,8 @@ struct Application : Reflectable<Application>
     [[maybe_unused]] static constexpr auto fields()
     {
         return std::tuple{
-            Field{"server", &Application::server},
-            Field{"cache", &Application::cache}
+            field{"server", &Application::server},
+            field{"cache", &Application::cache}
         };
     }
 };
@@ -142,7 +142,7 @@ TEST_F(configuration_test, GetPrimitiveTypes)
         {"path", "/tmp/test.db"}, {"count", 42}
     });
 
-    configuration::Configuration config{config_path.string()};
+    configuration::configuration config{config_path.string()};
 
     EXPECT_FALSE(config.get<bool>("enabled"));
     EXPECT_EQ(config.get<int>("port"), 8080);
@@ -155,7 +155,7 @@ TEST_F(configuration_test, GetWithDefault)
 {
     write_json({{"enabled", true}});
 
-    configuration::Configuration config{config_path.string()};
+    configuration::configuration config{config_path.string()};
 
     EXPECT_TRUE(config.get<bool>("enabled", false));
     EXPECT_TRUE(config.get<bool>("missing", true));
@@ -171,7 +171,7 @@ TEST_F(configuration_test, GetNestedKeys)
     j["server"]["port"] = 9090;
     write_json(j);
 
-    configuration::Configuration config{config_path.string()};
+    configuration::configuration config{config_path.string()};
 
     EXPECT_FALSE(config.get<bool>("cache.enabled", true));
     EXPECT_EQ(config.get<int>("cache.ttl", 60), 300);
@@ -185,7 +185,7 @@ TEST_F(configuration_test, GetDeepNestedKeys)
     j["a"]["b"]["c"]["e"] = "deep";
     write_json(j);
 
-    configuration::Configuration config{config_path.string()};
+    configuration::configuration config{config_path.string()};
 
     EXPECT_EQ(config.get<int>("a.b.c.d", 0), 42);
     EXPECT_EQ(config.get<std::string>("a.b.c.e", "default"), "deep");
@@ -199,7 +199,7 @@ TEST_F(configuration_test, HasMethod)
     j["cache"]["enabled"] = false;
     write_json(j);
 
-    configuration::Configuration config{config_path.string()};
+    configuration::configuration config{config_path.string()};
 
     EXPECT_TRUE(config.has("enabled"));
     EXPECT_TRUE(config.has("cache")); // intermediate node
@@ -213,7 +213,7 @@ TEST_F(configuration_test, WrongTypeThrows)
 {
     write_json({{"port", "not_a_number"}});
 
-    configuration::Configuration config{config_path.string()};
+    configuration::configuration config{config_path.string()};
 
     EXPECT_THROW((void)config.get<int>("port"), std::runtime_error);
 }
@@ -224,7 +224,7 @@ TEST_F(configuration_test, GetTypedObject)
     j["cache"] = {{"enabled", false}, {"path", "/tmp/cache.db"}, {"default_ttl_seconds", 600}};
     write_json(j);
 
-    configuration::Configuration config{config_path.string()};
+    configuration::configuration config{config_path.string()};
     const auto cache = config.get<Cache>("cache");
 
     EXPECT_FALSE(cache.enabled);
@@ -240,7 +240,7 @@ TEST_F(configuration_test, GetTypedObjectPartialJson)
     j["cache"] = {{"enabled", false}}; // path and default_ttl_seconds absent
     write_json(j);
 
-    configuration::Configuration config{config_path.string()};
+    configuration::configuration config{config_path.string()};
     const auto cache = config.get<Cache>("cache");
 
     EXPECT_FALSE(cache.enabled);
@@ -252,7 +252,7 @@ TEST_F(configuration_test, GetTypedObjectWithDefault)
 {
     write_json(nlohmann::json::object());
 
-    configuration::Configuration config{config_path.string()};
+    configuration::configuration config{config_path.string()};
     const auto cache = config.get<Cache>("missing", Cache{});
 
     EXPECT_TRUE(cache.enabled);
@@ -264,7 +264,7 @@ TEST_F(configuration_test, TryGetReturnsNulloptForMissingKey)
 {
     write_json({{"port", 8080}, {"path", "/tmp/test"}});
 
-    configuration::Configuration config{config_path.string()};
+    configuration::configuration config{config_path.string()};
 
     EXPECT_FALSE(config.try_get<int>("missing"));
     EXPECT_EQ(config.try_get<int>("port").value(), 8080);
@@ -276,7 +276,7 @@ TEST_F(configuration_test, TryGetThrowsOnConversionError)
 {
     write_json({{"port", "not_a_number"}});
 
-    configuration::Configuration config{config_path.string()};
+    configuration::configuration config{config_path.string()};
     EXPECT_THROW((void)config.try_get<int>("port"), std::runtime_error);
 }
 
@@ -289,7 +289,7 @@ TEST_F(configuration_test, GetNestedReflectableTypes)
     j["app"]["cache"]["path"] = "/var/cache/app";
     write_json(j);
 
-    configuration::Configuration config{config_path.string()};
+    configuration::configuration config{config_path.string()};
     const auto app = config.get<Application>("app");
 
     EXPECT_EQ(app.server.host, "0.0.0.0");
@@ -314,7 +314,7 @@ TEST_F(configuration_test, GetTypedArray)
     };
     write_json(j);
 
-    configuration::Configuration config{config_path.string()};
+    configuration::configuration config{config_path.string()};
     auto accounts = config.get<std::vector<Account>>("accounts");
 
     ASSERT_EQ(accounts.size(), 2u);
@@ -328,26 +328,26 @@ TEST_F(configuration_test, GetTypedArray)
 TEST_F(configuration_test, MalformedJsonThrows)
 {
     std::ofstream{config_path} << "{ invalid json }";
-    EXPECT_THROW(configuration::Configuration{config_path.string()}, std::runtime_error);
+    EXPECT_THROW(configuration::configuration{config_path.string()}, std::runtime_error);
 }
 
 TEST_F(configuration_test, MissingFileThrows)
 {
     EXPECT_THROW(
-        configuration::Configuration{(test_dir / "nonexistent.json").string()},
+        configuration::configuration{(test_dir / "nonexistent.json").string()},
         std::runtime_error);
 }
 
 TEST_F(configuration_test, DefaultConstructorCreatesEmptyJson)
 {
-    configuration::Configuration config;
+    configuration::configuration config;
     EXPECT_EQ(config.get<int>("missing", 42), 42);
     EXPECT_FALSE(config.has("anything"));
 }
 
 TEST_F(configuration_test, SetPrimitiveValue)
 {
-    configuration::Configuration config;
+    configuration::configuration config;
     config.set("port", 8080);
     config.set("enabled", true);
     config.set("name", std::string{"test"});
@@ -359,7 +359,7 @@ TEST_F(configuration_test, SetPrimitiveValue)
 
 TEST_F(configuration_test, SetNestedValue)
 {
-    configuration::Configuration config;
+    configuration::configuration config;
     config.set("server.host", "0.0.0.0");
     config.set("server.port", 3000);
     config.set("cache.enabled", false);
@@ -372,7 +372,7 @@ TEST_F(configuration_test, SetNestedValue)
 TEST_F(configuration_test, SetOverwritesExistingValue)
 {
     write_json({{"port", 8080}});
-    configuration::Configuration config{config_path.string()};
+    configuration::configuration config{config_path.string()};
 
     config.set("port", 9090);
     EXPECT_EQ(config.get<int>("port"), 9090);
@@ -381,14 +381,14 @@ TEST_F(configuration_test, SetOverwritesExistingValue)
 TEST_F(configuration_test, SetThrowsOnNonObjectPath)
 {
     write_json({{"port", 8080}});
-    configuration::Configuration config{config_path.string()};
+    configuration::configuration config{config_path.string()};
 
     EXPECT_THROW(config.set("port.host", "localhost"), std::runtime_error);
 }
 
 TEST_F(configuration_test, SaveWritesToFile)
 {
-    configuration::Configuration config;
+    configuration::configuration config;
     config.set("port", 8080);
     config.set("host", "0.0.0.0");
     config.save_as(config_path.string());
@@ -401,7 +401,7 @@ TEST_F(configuration_test, SaveWritesToFile)
 
 TEST_F(configuration_test, SaveAsWritesToDifferentPath)
 {
-    configuration::Configuration config;
+    configuration::configuration config;
     config.set("value", 42);
 
     auto save_path = test_dir / "output.json";
@@ -414,7 +414,7 @@ TEST_F(configuration_test, SaveAsWritesToDifferentPath)
 
 TEST_F(configuration_test, SaveAsThrowsOnInvalidPath)
 {
-    configuration::Configuration config;
+    configuration::configuration config;
     config.set("value", 42);
 
     EXPECT_THROW(config.save_as("/nonexistent/directory/config.json"), std::runtime_error);
