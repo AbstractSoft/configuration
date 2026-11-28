@@ -15,41 +15,48 @@ matches the book; do not backport module changes into it.
 Named modules need a compiler that has them, so the compiler is part of the
 configuration, not an implementation detail.
 
-- Verified: Homebrew LLVM/Clang 23.1.6, CMake 4.5.1, Ninja 1.13.2, arm64 macOS.
-- Apple clang has no named-module support and is refused by `CMakeLists.txt`
-  with a message. Always configure with
-  `-DCMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++`.
+- Verified: upstream LLVM 23.1.6 (Homebrew `llvm`), CMake 4.5.1 and CLion's
+  bundled CMake 4.3.1, Ninja 1.13.2, arm64 macOS.
+- Apple clang has no named-module support. `CMakeLists.txt` replaces it with
+  Homebrew LLVM before `project()` runs, so a plain CLion reload recovers on
+  its own and prints which compiler it chose. Override with
+  `-DCONFIGURATION_PREFER_LLVM=OFF`.
 - GCC support is wired (`-fmodules-ts`) but unverified: no GCC on this machine.
 
 ## Build
 
+Two configure presets, `debug` and `release`, plus matching build and test
+presets:
+
 ```bash
-cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Debug \
-    -DCMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++
-cmake --build build
+cmake --preset debug
+cmake --build --preset debug
+ctest --preset debug
 ```
 
-Output lands in `out/Debug/` or `out/Release/`. Build a static library with
-`-DCONFIGURATION_LIBRARY_TYPE=STATIC`.
+Run `ctest --preset` from the source directory, or pass `--test-dir`. From
+inside a build directory it fails with `Could not read presets`, because the
+presets file lives at the project root.
+
+Output lands in `out/Debug/` or `out/Release/` at the repository root.
 
 ## Sanitizers
 
-Pass `-DENABLE_SANITIZERS=ON` to enable AddressSanitizer +
-UndefinedBehaviorSanitizer (Debug only):
+Pass `-DENABLE_SANITIZERS=ON` to a Debug configure to enable AddressSanitizer +
+UndefinedBehaviorSanitizer:
 
 ```bash
-cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Debug -DENABLE_SANITIZERS=ON \
-    -DCMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++
-cmake --build build
+cmake --preset debug -DENABLE_SANITIZERS=ON -B build/asan
+cmake --build build/asan
+ctest --test-dir build/asan --output-on-failure
 ```
 
 ## Tests
 
 ```bash
-cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTS=ON \
-    -DCMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++
-cmake --build build
-cd build && ctest --output-on-failure
+cmake --preset debug
+cmake --build --preset debug
+ctest --preset debug
 ```
 
 45 GoogleTest cases cover primitives, number widening, nested keys, typed
@@ -69,6 +76,8 @@ runs `tests/consumer_smoke.cpp`.
 - `CMakeLists.txt` — CMake 3.30+, FetchContent for nlohmann/json v3.11.3
   (private) + GoogleTest v1.14.0 (tests only)
 - `.clang-tidy` — minimal check set, defaults cleared
+- `CMakePresets.json` — `debug` and `release`, and matching build and test
+  presets. Keep it to those two.
 
 ## The firewall — keep it intact
 
@@ -129,6 +138,11 @@ checks are cleared — only listed rules apply.
 
 ## Gotchas
 
+- A `condition` with `hostSystemName` silently disables every preset that
+  inherits it on this toolchain: CMake 4.3.1 and 4.5.1 list no preset for
+  `equals Darwin`, `equals macOS`, `equals darwin` or `equals ""`, and report
+  `Could not use disabled preset` when you name one. Presets here therefore
+  carry no conditions, and the platform logic lives in `CMakeLists.txt`.
 - `nlohmann::json` brace-init trap: `json_t{std::string{...}}` selects the
   `initializer_list` constructor and stores a **one-element array**, not a
   string. Assign the `std::string` instead. This produced

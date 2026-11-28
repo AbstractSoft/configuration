@@ -58,10 +58,12 @@ build, guarded by the `configuration_consumer_smoke` target.
 
 ## Requirements
 
-- LLVM/Clang 21 or newer. Verified on Homebrew clang 23.1.6.
-  **Apple clang is not supported**: it has no named-module support, and the
-  CMake configuration stops with a message pointing at the flag to set.
-- CMake 3.30 or newer, with Ninja. Verified on CMake 4.5.1 and Ninja 1.13.2.
+- LLVM/Clang 21 or newer. Verified on upstream LLVM 23.1.6 (Homebrew `llvm`).
+  **Apple clang is not supported**: it has no named-module support. On macOS
+  the build picks upstream LLVM by itself and prints which compiler it chose;
+  see Build and test below.
+- CMake 3.30 or newer, with Ninja. Verified on CMake 4.5.1, CLion's bundled
+  CMake 4.3.1, and Ninja 1.13.2.
 - A JSON library for the build of the library itself: nlohmann/json v3.11.3,
   fetched by CMake and kept a private dependency.
 
@@ -154,25 +156,40 @@ target_link_libraries(your_target PRIVATE configuration::configuration)
 
 Then write `import configuration;` in the translation units that use it. The
 dependency is linked `PRIVATE` on purpose: consumers get no nlohmann include
-directory. Build it as a static library with
-`-DCONFIGURATION_LIBRARY_TYPE=STATIC` if you need a single artifact.
+directory.
 
 ## Build and test this repository
 
+Two presets, `debug` and `release`:
+
 ```bash
-cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTS=ON \
-    -DCMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++
-cmake --build build
-cd build && ctest --output-on-failure
+cmake --preset debug
+cmake --build --preset debug
+ctest --preset debug
 ```
+
+On macOS the configure step selects upstream LLVM by itself when the compiler
+CMake would otherwise pick is an Apple one, and says so:
+
+<!-- The line below is verbatim configure output, so it exceeds the usual
+     width; markdownlint is off for the block rather than the text shortened. -->
+<!-- markdownlint-disable MD013 -->
+```text
+-- CMAKE_CXX_COMPILER: /usr/bin/c++ has no named modules; using upstream LLVM at /opt/homebrew/opt/llvm
+```
+<!-- markdownlint-enable MD013 -->
+
+That is why CLion reloads cleanly without a toolchain setting. Pass
+`-DCONFIGURATION_PREFER_LLVM=OFF` to opt out, though this library cannot build
+with Apple clang.
 
 45 unit tests cover primitives, number widening, nested keys, typed objects,
 partial JSON, arrays including `std::vector<bool>`, error messages, copy and
 move semantics, the write APIs and saving. `ctest` also runs the
 `encapsulation` test, which is the consumer smoke target described above.
 
-Add `-DENABLE_SANITIZERS=ON` for AddressSanitizer and
-UndefinedBehaviorSanitizer in Debug builds.
+Add `-DENABLE_SANITIZERS=ON` to a Debug configure for AddressSanitizer and
+UndefinedBehaviorSanitizer.
 
 ## JSON format
 

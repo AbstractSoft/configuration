@@ -1,14 +1,72 @@
 cmake_minimum_required(VERSION 3.30)
+
+# ── Toolchain selection, before project() decides ──────────────────────────
+# Named modules are a hard requirement and Apple clang has none (verified on
+# clang 21: it rejects both `import` and `export module`). Homebrew's llvm
+# formula is upstream LLVM, so on macOS the build prefers it over whatever the
+# IDE picked by default. This has to run before project(), because that is where
+# the compiler is chosen; CMakePresets.json spells the same preference out for
+# command-line and CI use.
+option(CONFIGURATION_PREFER_LLVM
+        "Use Homebrew LLVM instead of Apple clang on macOS" ON)
+
+if(CONFIGURATION_PREFER_LLVM AND CMAKE_HOST_APPLE AND NOT CMAKE_CROSSCOMPILING)
+    set(_llvm_prefixes "/opt/homebrew/opt/llvm" "/usr/local/opt/llvm")
+
+    set(_llvm_root "")
+    foreach(_prefix IN LISTS _llvm_prefixes)
+        if(EXISTS "${_prefix}/bin/clang++")
+            set(_llvm_root "${_prefix}")
+            break()
+        endif()
+    endforeach()
+
+    # Only step on an Apple toolchain or an unset compiler. A compiler named on
+    # the command line or in a cache — including a Homebrew or Xcode clang the
+    # user chose deliberately — is left alone. The pattern covers /usr/bin, the
+    # Command Line Tools, and an Xcode toolchain path at any depth.
+    set(_apple_pattern "^/usr/bin/|Xcode.*usr/bin/|CommandLineTools")
+
+    foreach(_var IN ITEMS CMAKE_C_COMPILER CMAKE_CXX_COMPILER)
+        set(_current "${${_var}}")
+        if(_current STREQUAL "" OR _current MATCHES "${_apple_pattern}")
+            if(_var STREQUAL "CMAKE_C_COMPILER")
+                set(_replacement "${_llvm_root}/bin/clang")
+                set(_doc "C compiler")
+            else()
+                set(_replacement "${_llvm_root}/bin/clang++")
+                set(_doc "C++ compiler")
+            endif()
+
+            if(_llvm_root AND NOT _current STREQUAL _replacement)
+                set(${_var} "${_replacement}" CACHE FILEPATH "${_doc}" FORCE)
+                if(_current STREQUAL "")
+                    message(STATUS "${_var}: using upstream LLVM at ${_llvm_root} "
+                            "(Apple clang has no named modules)")
+                else()
+                    message(STATUS "${_var}: ${_current} has no named modules; "
+                            "using upstream LLVM at ${_llvm_root}")
+                endif()
+            endif()
+        endif()
+    endforeach()
+endif()
+
 project(configuration VERSION 2.0.0 LANGUAGES CXX)
 
-# Named modules are the whole point of this build, and not every compiler on
-# macOS has them. Apple clang has no named-module support as of clang 21
-# (verified: it rejects both `import` and `export module`), so it is refused
-# here with the fix spelled out rather than failing later in the compile.
+# If no upstream LLVM was found above, stop here with the fix spelled out
+# rather than letting the compiler fail later on a module syntax error.
 if(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
     message(FATAL_ERROR
-        "Apple clang does not support named modules. Configure with LLVM/Clang, for example:\n"
-        "  cmake -B build -DCMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++")
+        "Apple clang does not support named modules, and this library needs them.\n"
+        "Install upstream LLVM and configure with it:\n"
+        "  brew install llvm\n"
+        "  cmake --preset debug             # from CMakePresets.json\n"
+        "or\n"
+        "  cmake -B build -DCMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++\n"
+        "A build directory already configured with Apple clang is reselected "
+        "automatically, because the switch above runs before project(). If "
+        "Apple clang is what you really want, this library cannot build with it.")
 endif()
 
 set(CMAKE_PROJECT_HOMEPAGE_URL "https://github.com/AbstractSoft/configuration")
@@ -20,12 +78,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-
-# SHARED is the default so the JSON implementation stays inside one dynamic
-# library. Set STATIC to link the same code into a single binary.
-set(CONFIGURATION_LIBRARY_TYPE "SHARED" CACHE STRING
-        "Kind of library target to build: SHARED, STATIC or OBJECT")
-set_property(CACHE CONFIGURATION_LIBRARY_TYPE PROPERTY STRINGS SHARED STATIC OBJECT)
 
 # ── Dependencies ───────────────────────────────────────────────────────────
 # The JSON library is a private dependency: it is compiled into the library and
@@ -53,7 +105,9 @@ if(ENABLE_SANITIZERS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -O0 -g")
 endif()
 
-# Output directory: out/<Debug|Release>/
+# Output directory: <repo>/out/<Debug|Release>/, anchored to the source dir so
+# it stays put however deep the build directory is nested (a preset uses
+# build/<presetName>, one level below the plain build/ CLion creates).
 set(BUILD_TYPE "${CMAKE_BUILD_TYPE}")
 if(CMAKE_CONFIGURATION_TYPES)
     if("${CMAKE_CFG_INTDIR}" STREQUAL ".")
@@ -66,7 +120,7 @@ else()
         set(BUILD_TYPE "Debug")
     endif()
 endif()
-set(OUTPUT_DIR "${CMAKE_BINARY_DIR}/../out/${BUILD_TYPE}")
+set(OUTPUT_DIR "${PROJECT_SOURCE_DIR}/out/${BUILD_TYPE}")
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${OUTPUT_DIR}")
@@ -78,10 +132,11 @@ add_custom_target(create_output_dir ALL
 )
 
 # ── The library ────────────────────────────────────────────────────────────
-# The module interface unit goes in through the CXX_MODULES file set, not
-# through add_library(): listing it in both places makes CMake warn that the
-# source already belongs to the file set.
-add_library(configuration ${CONFIGURATION_LIBRARY_TYPE}
+# Shared on purpose: the JSON implementation is compiled once into this library
+# and never into a consumer. The module interface unit goes in through the
+# CXX_MODULES file set, not through add_library(): listing it in both places
+# makes CMake warn that the source already belongs to the file set.
+add_library(configuration SHARED
         src/configuration_impl.cpp
 )
 add_dependencies(configuration create_output_dir)
