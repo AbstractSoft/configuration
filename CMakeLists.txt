@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.30)
 
-# ── Toolchain selection, before project() decides ──────────────────────────
+# Toolchain selection, before project() decides
 # Named modules are a hard requirement and Apple clang has none (verified on
 # clang 21: it rejects both `import` and `export module`). Homebrew's llvm
 # formula is upstream LLVM, so on macOS the build prefers it over whatever the
@@ -79,7 +79,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# ── Dependencies ───────────────────────────────────────────────────────────
+# Dependencies
 # The JSON library is a private dependency: it is compiled into the library and
 # its headers are not part of a consumer's include path.
 include(FetchContent)
@@ -96,7 +96,10 @@ option(ENABLE_SANITIZERS "Enable sanitizers for Debug builds" OFF)
 
 if(ENABLE_SANITIZERS AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     message(STATUS "Enabling sanitizers for Debug build")
-    set(SANITIZER_FLAGS "-fsanitize=address,undefined -fno-omit-frame-pointer")
+    # -fno-sanitize-recover=all makes UndefinedBehaviorSanitizer abort instead
+    # of printing and carrying on, so a test that trips UB fails loudly rather
+    # than passing with a note in its stderr.
+    set(SANITIZER_FLAGS "-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all")
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${SANITIZER_FLAGS}")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${SANITIZER_FLAGS}")
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} ${SANITIZER_FLAGS}")
@@ -131,7 +134,7 @@ add_custom_target(create_output_dir ALL
         COMMAND ${CMAKE_COMMAND} -E make_directory "${OUTPUT_DIR}"
 )
 
-# ── The library ────────────────────────────────────────────────────────────
+# The library
 # Shared on purpose: the JSON implementation is compiled once into this library
 # and never into a consumer. The module interface unit goes in through the
 # CXX_MODULES file set, not through add_library(): listing it in both places
@@ -171,8 +174,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(configuration PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-# ── Tests ──────────────────────────────────────────────────────────────────
-
+# Tests
 option(BUILD_TESTS "Build unit tests" ON)
 
 if(BUILD_TESTS)
@@ -190,7 +192,9 @@ if(BUILD_TESTS)
     # header (gtest-printers.h:502 converts char8_t to char32_t), which shows up
     # in the IDE log on every clean build. The diagnostic belongs to the
     # dependency, so it is silenced there and only there: the library, the tests
-    # and the smoke target keep the full -Wall -Wextra -Wpedantic set.
+    # and the smoke target keep the full -Wall -Wextra -Wpedantic set. Remove
+    # this block when GoogleTest is bumped past 1.14, once the dependency is
+    # clean under clang 23 on its own.
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         foreach(_gtest_target IN ITEMS gtest gtest_main gmock gmock_main)
             if(TARGET ${_gtest_target})

@@ -113,10 +113,7 @@ namespace configuration
         json_t root = json_t::object();
     };
 
-    // ---------------------------------------------------------------------
     // detail::json_view
-    // ---------------------------------------------------------------------
-
     namespace detail
     {
         kind json_view::type() const noexcept
@@ -244,10 +241,7 @@ namespace configuration
                 + ", found " + describe(readonly(node_))};
         }
 
-        // -----------------------------------------------------------------
         // detail::json_writer
-        // -----------------------------------------------------------------
-
         void json_writer::write(const bool value)
         {
             *writable(node_) = value;
@@ -298,12 +292,18 @@ namespace configuration
             node->push_back(json_t::object());
             return json_writer{&node->back()};
         }
+
+        void json_writer::as_array()
+        {
+            json_t* node = writable(node_);
+            if (!node->is_array())
+            {
+                *node = json_t::array();
+            }
+        }
     } // namespace detail
 
-    // ---------------------------------------------------------------------
     // configuration
-    // ---------------------------------------------------------------------
-
     namespace
     {
         void parse_into(json_t& root, const std::string_view path)
@@ -318,9 +318,16 @@ namespace configuration
             {
                 root = json_t::parse(file);
             }
-            catch (json_t::parse_error const& failure)
+            // Catch the whole json::exception family, not just parse_error: a
+            // number that overflows a double, such as 1E11111111, comes out as
+            // json.exception.out_of_range.406, which derives from std::exception
+            // and not from std::runtime_error. Letting it escape breaks the
+            // promise that configuration::error is the only type thrown, and a
+            // caller catching runtime_error terminates instead of recovering.
+            catch (json_t::exception const& failure)
             {
-                throw error{"JSON parse error in '" + std::string{path} + "': " + failure.what()};
+                throw error{"Failed to parse configuration file '" + std::string{path} + "': "
+                    + failure.what()};
             }
         }
     } // namespace
@@ -351,7 +358,10 @@ namespace configuration
     {
         if (this != &other)
         {
-            *document_ = *other.document_;
+            // Copy into a fresh handle first. If the allocation throws, this
+            // object is left untouched instead of half-updated.
+            auto copy = std::make_unique<document>(*other.document_);
+            document_ = std::move(copy);
             config_path_ = other.config_path_;
         }
         return *this;
@@ -463,12 +473,37 @@ namespace configuration
             throw error{"configuration: this object was moved from and holds no document"};
         }
 
+        // Serialise before opening the file. Opening truncates it, and dump()
+        // throws json.exception.type_error.316 when a string member holds bytes
+        // that are not valid UTF-8: writing first would destroy the file that
+        // was there and leave an empty one behind.
+        std::string text;
+        try
+        {
+            text = document_->root.dump(4);
+        }
+        catch (json_t::exception const& failure)
+        {
+            throw error{"Failed to serialise configuration to '" + std::string{path} + "': "
+                + failure.what()};
+        }
+
         std::ofstream file{std::string{path}};
         if (!file.is_open())
         {
             throw error{"Cannot open configuration file for writing: " + std::string{path}};
         }
 
-        file << document_->root.dump(4);
+        file << text;
+
+        // Close explicitly and test the stream. A full disk or a lost mount
+        // surfaces as a flush failure during close, which the destructor would
+        // swallow: without this the caller is told the file was written when the
+        // contents never landed.
+        file.close();
+        if (!file)
+        {
+            throw error{"Failed to write configuration file: " + std::string{path}};
+        }
     }
 } // namespace configuration

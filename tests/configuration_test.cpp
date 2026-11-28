@@ -20,6 +20,7 @@
 #include <fstream>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <iterator>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <tuple>
@@ -31,10 +32,7 @@ namespace fs = std::filesystem;
 
 using configuration::field;
 
-// ---------------------------------------------------------------------------
 // Bound structs — fields() is the whole obligation
-// ---------------------------------------------------------------------------
-
 struct Cache
 {
     bool enabled = true;
@@ -101,17 +99,47 @@ struct Application
     }
 };
 
-// ---------------------------------------------------------------------------
-// Fixture
-// ---------------------------------------------------------------------------
+// A self-referential bound type, to drive bind() to an arbitrary depth.
+struct tree_node
+{
+    int value = 0;
+    std::vector<tree_node> children;
 
+    [[maybe_unused]] static constexpr auto fields()
+    {
+        return std::tuple{
+            field{"value", &tree_node::value},
+            field{"children", &tree_node::children}
+        };
+    }
+};
+
+// {"root": {"value":1,"children":[{"value":1,"children":[ ...] }]}} nested the
+// given number of levels deep.
+[[nodiscard]] std::string deep_document(const int depth)
+{
+    std::string text = R"({"root": )";
+    for (int index = 0; index < depth; ++index)
+    {
+        text += R"({"value":1,"children":[)";
+    }
+    text += R"({"value":2})";
+    for (int index = 0; index < depth; ++index)
+    {
+        text += "]}";
+    }
+    text += "}";
+    return text;
+}
+
+// Fixture
 class configuration_test : public ::testing::Test
 {
 protected:
     void SetUp() override
     {
         static std::atomic<int> counter{0};
-        auto unique = std::to_string(counter.fetch_add(1));
+        const auto unique = std::to_string(counter.fetch_add(1));
         test_dir = fs::temp_directory_path() / ("config_test_" + unique);
         fs::create_directories(test_dir);
         config_path = test_dir / "configuration.json";
@@ -141,10 +169,7 @@ protected:
     fs::path config_path;
 };
 
-// ---------------------------------------------------------------------------
 // Reading primitives
-// ---------------------------------------------------------------------------
-
 TEST_F(configuration_test, GetPrimitiveTypes)
 {
     write_json({
@@ -178,7 +203,7 @@ TEST_F(configuration_test, GetWithDefault)
 {
     write_json({{"enabled", true}});
 
-    configuration::configuration config{config_path.string()};
+    const configuration::configuration config{config_path.string()};
 
     EXPECT_TRUE(config.get<bool>("enabled", false));
     EXPECT_TRUE(config.get<bool>("missing", true));
@@ -208,7 +233,7 @@ TEST_F(configuration_test, GetDeepNestedKeys)
     j["a"]["b"]["c"]["e"] = "deep";
     write_json(j);
 
-    configuration::configuration config{config_path.string()};
+    const configuration::configuration config{config_path.string()};
 
     EXPECT_EQ(config.get<int>("a.b.c.d", 0), 42);
     EXPECT_EQ(config.get<std::string>("a.b.c.e", "default"), "deep");
@@ -250,10 +275,13 @@ TEST_F(configuration_test, ReadingAStringAsNumberNamesTheKey)
 
     configuration::configuration config{config_path.string()};
 
-    try {
+    try
+    {
         (void)config.get<int>("port");
         FAIL() << "expected configuration::error";
-    } catch (const configuration::error& failure) {
+    }
+    catch (const configuration::error& failure)
+    {
         const std::string message{failure.what()};
         EXPECT_THAT(message, ::testing::HasSubstr("key 'port'"));
         EXPECT_THAT(message, ::testing::HasSubstr("expected a number"));
@@ -261,18 +289,18 @@ TEST_F(configuration_test, ReadingAStringAsNumberNamesTheKey)
     }
 
     // The dotted path is reported whole, so the failing key is copy-pasteable.
-    try {
+    try
+    {
         (void)config.get<int>("server.port");
         FAIL() << "expected configuration::error";
-    } catch (const configuration::error& failure) {
+    }
+    catch (const configuration::error& failure)
+    {
         EXPECT_THAT(std::string{failure.what()}, ::testing::HasSubstr("key 'server.port'"));
     }
 }
 
-// ---------------------------------------------------------------------------
 // Typed objects
-// ---------------------------------------------------------------------------
-
 TEST_F(configuration_test, GetTypedObject)
 {
     nlohmann::json j;
@@ -348,8 +376,8 @@ TEST_F(configuration_test, GetTypedArray)
     };
     write_json(j);
 
-    configuration::configuration config{config_path.string()};
-    auto accounts = config.get<std::vector<Account>>("accounts");
+    const configuration::configuration config{config_path.string()};
+    const auto accounts = config.get<std::vector<Account>>("accounts");
 
     ASSERT_EQ(accounts.size(), 2u);
     EXPECT_EQ(accounts[0].username, "professional@gmail.com");
@@ -386,16 +414,68 @@ TEST_F(configuration_test, BoolVectorRoundTrips)
     EXPECT_TRUE(flags[2]);
 }
 
+TEST_F(configuration_test, ReadingAScalarAsArrayThrows)
+{
+    write_json({{"port", 8080}, {"name", "someone"}});
+
+    configuration::configuration config{config_path.string()};
+
+    // 1.x threw here; silently handing back an empty vector hides a malformed
+    // file, which is exactly what this library is meant to report.
+    try {
+        (void)config.get<std::vector<int>>("port");
+        FAIL() << "expected configuration::error";
+    } catch (const configuration::error& failure) {
+        const std::string message{failure.what()};
+        EXPECT_THAT(message, ::testing::HasSubstr("expected an array"));
+        EXPECT_THAT(message, ::testing::HasSubstr("found a number"));
+    }
+
+    EXPECT_THROW((void)config.get<std::vector<std::string>>("name"), std::runtime_error);
+}
+
+TEST_F(configuration_test, DeeplyNestedDocumentIsRejectedNotFatal)
+{
+    // Before bind() carried a depth counter, a document nested this deep
+    // overflowed the 8 MB stack and killed the process with SIGSEGV. The
+    // limit is 128, so this must come back as an error, never a crash.
+    write_json(nlohmann::json::parse(deep_document(400)));
+
+    configuration::configuration config{config_path.string()};
+
+    try {
+        (void)config.get<tree_node>("root");
+        FAIL() << "expected configuration::error";
+    } catch (const configuration::error& failure) {
+        EXPECT_THAT(std::string{failure.what()}, ::testing::HasSubstr("deeper than the binding limit"));
+    }
+}
+
+TEST_F(configuration_test, NestingWithinTheLimitStillBinds)
+{
+    write_json(nlohmann::json::parse(deep_document(50)));
+
+    configuration::configuration config{config_path.string()};
+    const auto root = config.get<tree_node>("root");
+
+    EXPECT_EQ(root.value, 1);
+    ASSERT_EQ(root.children.size(), 1u);
+    EXPECT_EQ(root.children[0].value, 1);
+}
+
 TEST_F(configuration_test, ReadingAScalarAsTypedObjectThrows)
 {
     write_json({{"server", 5}});
 
     configuration::configuration config{config_path.string()};
 
-    try {
+    try
+    {
         (void)config.get<Server>("server");
         FAIL() << "expected configuration::error";
-    } catch (const configuration::error& failure) {
+    }
+    catch (const configuration::error& failure)
+    {
         const std::string message{failure.what()};
         EXPECT_THAT(message, ::testing::HasSubstr("expected an object"));
         EXPECT_THAT(message, ::testing::HasSubstr("found a number"));
@@ -410,10 +490,13 @@ TEST_F(configuration_test, ReadingWronglyShapedArrayElementsThrows)
 
     configuration::configuration config{config_path.string()};
 
-    try {
+    try
+    {
         (void)config.get<std::vector<Server>>("servers");
         FAIL() << "expected configuration::error";
-    } catch (const configuration::error& failure) {
+    }
+    catch (const configuration::error& failure)
+    {
         const std::string message{failure.what()};
         EXPECT_THAT(message, ::testing::HasSubstr("element 0"));
         EXPECT_THAT(message, ::testing::HasSubstr("expected an object"));
@@ -428,10 +511,13 @@ TEST_F(configuration_test, NestedFieldErrorNamesThePath)
 
     configuration::configuration config{config_path.string()};
 
-    try {
+    try
+    {
         (void)config.get<Application>("app");
         FAIL() << "expected configuration::error";
-    } catch (const configuration::error& failure) {
+    }
+    catch (const configuration::error& failure)
+    {
         const std::string message{failure.what()};
         EXPECT_THAT(message, ::testing::HasSubstr("field 'server'"));
         EXPECT_THAT(message, ::testing::HasSubstr("field 'port'"));
@@ -446,10 +532,13 @@ TEST_F(configuration_test, ArrayElementErrorNamesTheIndex)
 
     configuration::configuration config{config_path.string()};
 
-    try {
+    try
+    {
         (void)config.get<std::vector<int>>("ports");
         FAIL() << "expected configuration::error";
-    } catch (const configuration::error& failure) {
+    }
+    catch (const configuration::error& failure)
+    {
         EXPECT_THAT(std::string{failure.what()}, ::testing::HasSubstr("element 1"));
     }
 }
@@ -488,9 +577,57 @@ TEST_F(configuration_test, TryGetThrowsOnConversionError)
     EXPECT_THROW((void)config.try_get<int>("port"), std::runtime_error);
 }
 
-// ---------------------------------------------------------------------------
 // File handling
-// ---------------------------------------------------------------------------
+// The fuzzer's reproducer: a file whose entire content is a number that
+// overflows a double. nlohmann reports this as
+// json.exception.out_of_range.406, which derives from std::exception and NOT
+// from std::runtime_error, so catching only parse_error let it escape the
+// library and terminate the process. 1.x had the same hole.
+TEST_F(configuration_test, NumberOverflowOnLoadThrowsConfigurationError)
+{
+    std::ofstream{config_path} << "111111111111111111111111111111111111111111E11111111";
+
+    try {
+        configuration::configuration config{config_path.string()};
+        FAIL() << "expected configuration::error";
+    } catch (const configuration::error& failure) {
+        EXPECT_THAT(std::string{failure.what()}, ::testing::HasSubstr("Failed to parse"));
+    } catch (const std::exception& failure) {
+        FAIL() << "a non-configuration exception escaped: " << failure.what();
+    }
+}
+
+TEST_F(configuration_test, OverflowInsideAnObjectAlsoThrowsConfigurationError)
+{
+    std::ofstream{config_path} << R"({"n": 1E11111111})";
+
+    EXPECT_THROW(configuration::configuration{config_path.string()}, std::runtime_error);
+}
+
+// dump() rejects bytes that are not valid UTF-8, and opening the file for
+// writing truncates it: serialising first is what keeps the old file alive.
+TEST_F(configuration_test, InvalidUtf8OnSaveThrowsAndKeepsTheOldFile)
+{
+    const std::string original = R"({"keepme": 1})";
+    std::ofstream{config_path} << original;
+
+    int attempts = 0;
+    try {
+        configuration::configuration config{config_path.string()};
+        config.set("blob", std::string{"\xff\xfe", 2});
+        config.save();
+        FAIL() << "expected configuration::error";
+    } catch (const configuration::error& failure) {
+        ++attempts;
+        EXPECT_THAT(std::string{failure.what()}, ::testing::HasSubstr("Failed to serialise"));
+    }
+
+    ASSERT_EQ(attempts, 1);
+
+    std::ifstream in{config_path};
+    const std::string after{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+    EXPECT_EQ(after, original);
+}
 
 TEST_F(configuration_test, MalformedJsonThrows)
 {
@@ -505,14 +642,13 @@ TEST_F(configuration_test, MissingFileThrows)
         std::runtime_error);
 }
 
-// ---------------------------------------------------------------------------
 // Value semantics: the document moved behind a handle, so copy and move need
 // their own coverage.
-// ---------------------------------------------------------------------------
 
 TEST_F(configuration_test, DefaultConstructorCreatesEmptyJson)
 {
-    configuration::configuration config;
+    const configuration::configuration config;
+
     EXPECT_EQ(config.get<int>("missing", 42), 42);
     EXPECT_FALSE(config.has("anything"));
 }
@@ -521,7 +657,7 @@ TEST_F(configuration_test, CopyIsIndependentOfTheOriginal)
 {
     write_json({{"port", 8080}});
 
-    configuration::configuration original{config_path.string()};
+    const configuration::configuration original{config_path.string()};
     auto copy = original;
 
     copy.set("port", 9090);
@@ -534,10 +670,9 @@ TEST_F(configuration_test, CopyAssignmentIsIndependent)
 {
     write_json({{"port", 8080}});
 
-    configuration::configuration source{config_path.string()};
-    configuration::configuration target;
+    const configuration::configuration source{config_path.string()};
 
-    target = source;
+    configuration::configuration target = source;
     target.set("port", 9090);
 
     EXPECT_EQ(source.get<int>("port"), 8080);
@@ -549,7 +684,7 @@ TEST_F(configuration_test, MovePreservesTheDocument)
     write_json({{"port", 8080}, {"host", "0.0.0.0"}});
 
     configuration::configuration source{config_path.string()};
-    configuration::configuration moved{std::move(source)};
+    const configuration::configuration moved{std::move(source)};
 
     EXPECT_EQ(moved.get<int>("port"), 8080);
     EXPECT_EQ(moved.get<std::string>("host"), "0.0.0.0");
@@ -560,9 +695,8 @@ TEST_F(configuration_test, MoveAssignmentPreservesTheDocument)
     write_json({{"port", 8080}});
 
     configuration::configuration source{config_path.string()};
-    configuration::configuration target;
+    const configuration::configuration target = std::move(source);
 
-    target = std::move(source);
     EXPECT_EQ(target.get<int>("port"), 8080);
 }
 
@@ -588,10 +722,7 @@ TEST_F(configuration_test, MovedFromObjectReportsAbsentKeys)
     EXPECT_THROW(moved_from.save_as(config_path.string()), std::runtime_error);
 }
 
-// ---------------------------------------------------------------------------
 // Writing
-// ---------------------------------------------------------------------------
-
 TEST_F(configuration_test, DefaultConfigPathIsPublished)
 {
     EXPECT_EQ(configuration::default_config_path, "./config.json");
@@ -705,6 +836,34 @@ TEST_F(configuration_test, SetTypedArrayRoundTrips)
     EXPECT_EQ(restored[1].save_folder, "home");
 }
 
+// An empty container has no elements to trigger element creation, so without
+// as_array() the placeholder object survives and the file holds {} instead of
+// []. 1.x wrote [] and a reload then threw.
+TEST_F(configuration_test, EmptyVectorIsStoredAsAnArray)
+{
+    configuration::configuration config;
+    config.set("ports", std::vector<int>{});
+    config.save_as(config_path.string());
+
+    const auto saved = read_saved(config_path);
+    ASSERT_TRUE(saved["ports"].is_array());
+    EXPECT_EQ(saved["ports"].size(), 0u);
+
+    EXPECT_EQ(config.get<std::vector<int>>("ports").size(), 0u);
+}
+
+TEST_F(configuration_test, EmptyVectorReplacesAnObjectNode)
+{
+    configuration::configuration config;
+    config.set("server", Server{"0.0.0.0", 3000});
+    config.set("server", std::vector<int>{});
+
+    EXPECT_EQ(config.get<std::vector<int>>("server").size(), 0u);
+
+    config.save_as(config_path.string());
+    ASSERT_TRUE(read_saved(config_path)["server"].is_array());
+}
+
 TEST_F(configuration_test, SetReplacesNodeOfTheWrongKind)
 {
     configuration::configuration config;
@@ -720,8 +879,8 @@ TEST_F(configuration_test, SaveWritesNestedDocumentToDisk)
     config.set("server.host", "0.0.0.0");
     config.set("server.port", 3000);
     config.set("accounts", std::vector<Account>{
-        Account{"work", "imap.work.com", 993, "me@work.com", "pw1", "work"}
-    });
+                   Account{"work", "imap.work.com", 993, "me@work.com", "pw1", "work"}
+               });
     config.save_as(config_path.string());
 
     const auto saved = read_saved(config_path);

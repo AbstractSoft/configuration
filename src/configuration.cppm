@@ -214,6 +214,11 @@ export namespace configuration
             [[nodiscard]] json_writer member(std::string_view name);
             [[nodiscard]] json_writer element();
 
+            // Replaces the node with an empty array. Needed before writing a
+            // container, so that an empty one stores [] and not the {} that
+            // find_for_write created as a placeholder.
+            void as_array();
+
         private:
             friend class ::configuration::configuration;
 
@@ -229,6 +234,14 @@ export namespace configuration
             void* node_ = nullptr;
         };
 
+        // A JSON document nested deeper than this is rejected rather than
+        // bound. bind() recurses once per hop, and an object inside an array is
+        // two hops, so 128 allows roughly 64 levels of alternating shape.
+        // Without a limit, 12 000 levels overflowed the 8 MB default stack and
+        // killed the process with SIGSEGV. Real configuration files nest a
+        // handful of levels.
+        inline constexpr std::size_t max_bind_depth = 128;
+
         // Reads node into target, throwing error on the first member that cannot
         // be converted. The message names the failing member, and nested types
         // chain their names, so "field 'server': field 'port': ..." pinpoints the
@@ -239,14 +252,14 @@ export namespace configuration
         // type inside a fields() list is reported by the static_assert at the end
         // of bind() rather than as a wall of substitution failures.
         template <typename T>
-        void bind(T& target, json_view node);
+        void bind(T& target, json_view node, std::size_t depth = 0);
 
         // Writes value into target, the mirror image of bind().
         template <typename T>
         void store(json_writer target, const T& value);
 
         template <typename T, typename member_t>
-        void bind_member(T& target, json_view node, const member_t& member)
+        void bind_member(T& target, json_view node, const member_t& member, const std::size_t depth)
         {
             const auto value = node.at(member.name);
             if (!value.is_valid())
@@ -256,7 +269,7 @@ export namespace configuration
 
             try
             {
-                bind(target.*(member.ptr), value);
+                bind(target.*(member.ptr), value, depth + 1);
             }
             catch (const error& nested)
             {
@@ -265,11 +278,11 @@ export namespace configuration
         }
 
         template <typename element_t>
-        void bind_element(element_t& target, json_view node, const std::size_t index)
+        void bind_element(element_t& target, json_view node, const std::size_t index, const std::size_t depth)
         {
             try
             {
-                bind(target, node.at(index));
+                bind(target, node.at(index), depth + 1);
             }
             catch (const error& nested)
             {
@@ -284,9 +297,15 @@ export namespace configuration
         }
 
         template <typename T>
-        void bind(T& target, json_view node)
+        void bind(T& target, json_view node, const std::size_t depth)
         {
             using value_t = std::remove_cvref_t<T>;
+
+            if (depth > max_bind_depth)
+            {
+                throw error{"configuration: JSON nests deeper than the binding limit of "
+                    + std::to_string(max_bind_depth) + " hops"};
+            }
 
             if constexpr (std::same_as<value_t, bool>)
             {
@@ -306,6 +325,8 @@ export namespace configuration
             }
             else if constexpr (vector_like<value_t>)
             {
+                node.require(kind::array);
+
                 // Bind through a value_type local rather than target.back():
                 // std::vector<bool> hands out a proxy, not a bool&, and the
                 // proxy satisfies none of the branches above.
@@ -317,7 +338,7 @@ export namespace configuration
                 for (std::size_t index = 0; index < count; ++index)
                 {
                     element_type element{};
-                    bind_element(element, node, index);
+                    bind_element(element, node, index, depth);
                     target.push_back(std::move(element));
                 }
             }
@@ -325,9 +346,9 @@ export namespace configuration
             {
                 node.require(kind::object);
 
-                std::apply([&node, &target](const auto&... member)
+                std::apply([&node, &target, &depth](const auto&... member)
                 {
-                    (bind_member(target, node, member), ...);
+                    (bind_member(target, node, member, depth), ...);
                 }, value_t::fields());
             }
             else
@@ -361,6 +382,8 @@ export namespace configuration
             }
             else if constexpr (vector_like<value_t>)
             {
+                target.as_array();
+
                 for (const auto& element: value)
                 {
                     // A proxy reference (std::vector<bool>) is not bindable, so

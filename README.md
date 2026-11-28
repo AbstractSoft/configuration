@@ -185,13 +185,16 @@ That is why CLion reloads cleanly without a toolchain setting. Pass
 `-DCONFIGURATION_PREFER_LLVM=OFF` to opt out, though this library cannot build
 with Apple clang.
 
-45 unit tests cover primitives, number widening, nested keys, typed objects,
-partial JSON, arrays including `std::vector<bool>`, error messages, copy and
-move semantics, the write APIs and saving. `ctest` also runs the
-`encapsulation` test, which is the consumer smoke target described above.
+53 unit tests cover primitives, number widening, nested keys, typed objects,
+partial JSON, arrays including `std::vector<bool>`, error messages, nesting
+depth, copy and move semantics, the write APIs and saving. `ctest` also runs
+the `encapsulation` test, which is the consumer smoke target described above.
 
 Add `-DENABLE_SANITIZERS=ON` to a Debug configure for AddressSanitizer and
-UndefinedBehaviorSanitizer.
+UndefinedBehaviorSanitizer. The build passes `-fno-sanitize-recover=all`, so
+undefined behaviour aborts the run instead of printing a line and carrying on.
+There is also a fuzz target over the parser and the key traversal, kept out of
+the CMake model; `AGENTS.md` has the command.
 
 ## JSON format
 
@@ -228,7 +231,10 @@ UndefinedBehaviorSanitizer.
 | `default_config_path` | `"./config.json"`. |
 
 Keys are dot-separated; an empty key is never present, and `set("", value)`
-throws.
+throws. A document nested deeper than 128 binding hops — about 64 levels of
+alternating objects and arrays — is rejected with `configuration::error`;
+before that limit existed, such a file overflowed the stack and killed the
+process.
 
 ## Migrating from 1.x
 

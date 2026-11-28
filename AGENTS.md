@@ -64,10 +64,33 @@ cmake --build --preset debug
 ctest --preset debug
 ```
 
-45 GoogleTest cases cover primitives, number widening, nested keys, typed
+53 GoogleTest cases cover primitives, number widening, nested keys, typed
 objects, partial JSON, arrays including `std::vector<bool>`, error messages,
-copy and move semantics, the write APIs and saving. CTest case `encapsulation`
-runs `tests/consumer_smoke.cpp`.
+nesting depth, copy and move semantics, the write APIs and saving. CTest case
+`encapsulation` runs `tests/consumer_smoke.cpp`. Run with
+`--gtest_shuffle --gtest_repeat=3` to confirm order independence.
+
+## Fuzzing
+
+`tests/fuzz_configuration.cpp` is deliberately not a CMake target, so the
+matrix stays two presets. It feeds the parser and the key traversal, and it
+also round-trips through `set` and `save_as`. Build and run it from
+`build/debug`, because the module response file holds relative paths:
+
+```bash
+cd build/debug
+MODMAP=$(ls CMakeFiles/configuration_consumer_smoke.dir/tests/*.modmap)
+clang++ -std=c++23 -g -O1 -fsanitize=fuzzer,address,undefined \
+    -fno-omit-frame-pointer -fno-sanitize-recover=all \
+    "@$MODMAP" \
+    -I _deps/nlohmann_json-src/include ../../tests/fuzz_configuration.cpp \
+    -L ../../out/Debug -lconfiguration -o /tmp/fuzz_configuration
+cd ../..
+DYLD_LIBRARY_PATH=out/Debug /tmp/fuzz_configuration -max_total_time=60
+```
+
+The library must only ever throw `configuration::error` on bad input: any other
+exception, and any sanitizer report, is a bug in the binding or the traversal.
 
 ## Structure
 
@@ -124,6 +147,10 @@ handles over the parsed tree.
 
 ## Coding Conventions
 
+- Comments are plain `// text`. Never a banner or rule line: no
+  `// ---------- Section ----------`, no `// =====`, and in `CMakeLists.txt` no
+  `# ── Section ──`. A section heading is one comment line of its own, and a
+  multi-line heading just wraps as plain `//` lines.
 - Public API names use `snake_case`: `configuration`, `field`, `has_fields`,
   `error`, `default_config_path`.
 - Machinery that must be exported so public templates can instantiate it goes
@@ -142,6 +169,25 @@ chars for variables, parameters, loop counters, exceptions, bindings). Default
 checks are cleared — only listed rules apply.
 
 ## Gotchas
+
+- Catch `json_t::exception`, never `json_t::parse_error`, in `parse_into`. A
+  number that overflows a double comes out as
+  `json.exception.out_of_range.406`, which derives from `std::exception` and not
+  from `std::runtime_error`, so the narrow catch let it escape and called
+  `std::terminate`. The fuzzer found this; 1.x had the same hole.
+- `save_as()` must serialise into a `std::string` before opening the file.
+  Opening truncates, and `dump()` throws
+  `json.exception.type_error.316` on a string member holding bytes that are not
+  valid UTF-8 — so dumping after opening would destroy the existing file and
+  leave an empty one. The test `InvalidUtf8OnSaveThrowsAndKeepsTheOldFile`
+  guards the order.
+- The contract is that `configuration::error` is the only type that escapes.
+  The fuzz target catches nothing else on purpose, so any other exception is a
+  crash it reports.
+- `detail::bind()` recurses once per object or array hop. It is capped by
+  `detail::max_bind_depth`, because an uncapped 12 000-level document overflowed
+  the 8 MB stack and killed the process with SIGSEGV. Do not raise the limit
+  without thinking about the caller's stack, and do not remove the check.
 
 - GoogleTest 1.14 trips clang 23's `-Wcharacter-conversion` inside
   `gtest-printers.h`, and it shows up in the IDE log on every clean build. The
