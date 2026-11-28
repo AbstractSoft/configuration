@@ -15,23 +15,27 @@
  * limitations under the License.
  */
 
-#include "configuration.hpp"
-#include "field_reflection.hpp"
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
-#include <sstream>
+#include <string>
+#include <tuple>
 #include <vector>
+
+import configuration;
 
 namespace fs = std::filesystem;
 
+using configuration::field;
+
 // ---------------------------------------------------------------------------
-// Section structs — fields() is the only obligation; serialization is inherited
+// Bound structs — fields() is the whole obligation
 // ---------------------------------------------------------------------------
 
-struct Cache : reflectable<Cache>
+struct Cache
 {
     bool enabled = true;
     std::string path = "./cache.db";
@@ -47,7 +51,7 @@ struct Cache : reflectable<Cache>
     }
 };
 
-struct Server : reflectable<Server>
+struct Server
 {
     std::string host = "127.0.0.1";
     int port = 8080;
@@ -61,7 +65,7 @@ struct Server : reflectable<Server>
     }
 };
 
-struct Account : reflectable<Account>
+struct Account
 {
     std::string name;
     std::string imap_server;
@@ -83,7 +87,7 @@ struct Account : reflectable<Account>
     }
 };
 
-struct Application : reflectable<Application>
+struct Application
 {
     Server server;
     Cache cache;
@@ -127,12 +131,18 @@ protected:
         file << j.dump(4);
     }
 
+    nlohmann::json read_saved(const fs::path& path) const
+    {
+        std::ifstream file{path};
+        return nlohmann::json::parse(file);
+    }
+
     fs::path test_dir;
     fs::path config_path;
 };
 
 // ---------------------------------------------------------------------------
-// Tests
+// Reading primitives
 // ---------------------------------------------------------------------------
 
 TEST_F(configuration_test, GetPrimitiveTypes)
@@ -149,6 +159,19 @@ TEST_F(configuration_test, GetPrimitiveTypes)
     EXPECT_DOUBLE_EQ(config.get<double>("timeout"), 3.14);
     EXPECT_EQ(config.get<std::string>("path"), "/tmp/test.db");
     EXPECT_EQ(config.get<int>("count"), 42);
+}
+
+TEST_F(configuration_test, GetWidensAndNarrowsNumberTypes)
+{
+    write_json({{"count", 42}, {"ratio", 2.75}});
+
+    configuration::configuration config{config_path.string()};
+
+    EXPECT_EQ(config.get<std::int64_t>("count"), 42);
+    EXPECT_EQ(config.get<unsigned>("count"), 42u);
+    EXPECT_EQ(config.get<float>("ratio"), 2.75f);
+    // A real number truncates towards zero, as nlohmann did before.
+    EXPECT_EQ(config.get<int>("ratio"), 2);
 }
 
 TEST_F(configuration_test, GetWithDefault)
@@ -218,6 +241,38 @@ TEST_F(configuration_test, WrongTypeThrows)
     EXPECT_THROW((void)config.get<int>("port"), std::runtime_error);
 }
 
+TEST_F(configuration_test, ReadingAStringAsNumberNamesTheKey)
+{
+    nlohmann::json j;
+    j["port"] = "not_a_number";
+    j["server"]["port"] = "not_a_number";
+    write_json(j);
+
+    configuration::configuration config{config_path.string()};
+
+    try {
+        (void)config.get<int>("port");
+        FAIL() << "expected configuration::error";
+    } catch (const configuration::error& failure) {
+        const std::string message{failure.what()};
+        EXPECT_THAT(message, ::testing::HasSubstr("key 'port'"));
+        EXPECT_THAT(message, ::testing::HasSubstr("expected a number"));
+        EXPECT_THAT(message, ::testing::HasSubstr("a string"));
+    }
+
+    // The dotted path is reported whole, so the failing key is copy-pasteable.
+    try {
+        (void)config.get<int>("server.port");
+        FAIL() << "expected configuration::error";
+    } catch (const configuration::error& failure) {
+        EXPECT_THAT(std::string{failure.what()}, ::testing::HasSubstr("key 'server.port'"));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Typed objects
+// ---------------------------------------------------------------------------
+
 TEST_F(configuration_test, GetTypedObject)
 {
     nlohmann::json j;
@@ -232,8 +287,7 @@ TEST_F(configuration_test, GetTypedObject)
     EXPECT_EQ(cache.default_ttl_seconds, 600);
 }
 
-// Key advantage over NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE: absent fields keep
-// their C++ default values instead of throwing.
+// Absent fields keep their C++ default values instead of throwing.
 TEST_F(configuration_test, GetTypedObjectPartialJson)
 {
     nlohmann::json j;
@@ -258,26 +312,6 @@ TEST_F(configuration_test, GetTypedObjectWithDefault)
     EXPECT_TRUE(cache.enabled);
     EXPECT_EQ(cache.path, "./cache.db");
     EXPECT_EQ(cache.default_ttl_seconds, 300);
-}
-
-TEST_F(configuration_test, TryGetReturnsNulloptForMissingKey)
-{
-    write_json({{"port", 8080}, {"path", "/tmp/test"}});
-
-    configuration::configuration config{config_path.string()};
-
-    EXPECT_FALSE(config.try_get<int>("missing"));
-    EXPECT_EQ(config.try_get<int>("port").value(), 8080);
-    EXPECT_FALSE(config.try_get<std::string>("nonexistent"));
-    EXPECT_EQ(config.try_get<std::string>("path").value(), "/tmp/test");
-}
-
-TEST_F(configuration_test, TryGetThrowsOnConversionError)
-{
-    write_json({{"port", "not_a_number"}});
-
-    configuration::configuration config{config_path.string()};
-    EXPECT_THROW((void)config.try_get<int>("port"), std::runtime_error);
 }
 
 TEST_F(configuration_test, GetNestedReflectableTypes)
@@ -325,6 +359,139 @@ TEST_F(configuration_test, GetTypedArray)
     EXPECT_EQ(accounts[1].save_folder, "home");
 }
 
+TEST_F(configuration_test, GetIntArray)
+{
+    nlohmann::json j;
+    j["ports"] = {8080, 3000, 9090};
+    write_json(j);
+
+    configuration::configuration config{config_path.string()};
+    const auto ports = config.get<std::vector<int>>("ports");
+
+    EXPECT_EQ(ports, (std::vector<int>{8080, 3000, 9090}));
+}
+
+// std::vector<bool> hands out a proxy, not a bool&, so both directions need
+// their own coverage.
+TEST_F(configuration_test, BoolVectorRoundTrips)
+{
+    configuration::configuration config;
+    config.set("flags", std::vector<bool>{true, false, true});
+
+    const auto flags = config.get<std::vector<bool>>("flags");
+
+    ASSERT_EQ(flags.size(), 3u);
+    EXPECT_TRUE(flags[0]);
+    EXPECT_FALSE(flags[1]);
+    EXPECT_TRUE(flags[2]);
+}
+
+TEST_F(configuration_test, ReadingAScalarAsTypedObjectThrows)
+{
+    write_json({{"server", 5}});
+
+    configuration::configuration config{config_path.string()};
+
+    try {
+        (void)config.get<Server>("server");
+        FAIL() << "expected configuration::error";
+    } catch (const configuration::error& failure) {
+        const std::string message{failure.what()};
+        EXPECT_THAT(message, ::testing::HasSubstr("expected an object"));
+        EXPECT_THAT(message, ::testing::HasSubstr("found a number"));
+    }
+}
+
+TEST_F(configuration_test, ReadingWronglyShapedArrayElementsThrows)
+{
+    nlohmann::json j;
+    j["servers"] = {1, 2};
+    write_json(j);
+
+    configuration::configuration config{config_path.string()};
+
+    try {
+        (void)config.get<std::vector<Server>>("servers");
+        FAIL() << "expected configuration::error";
+    } catch (const configuration::error& failure) {
+        const std::string message{failure.what()};
+        EXPECT_THAT(message, ::testing::HasSubstr("element 0"));
+        EXPECT_THAT(message, ::testing::HasSubstr("expected an object"));
+    }
+}
+
+TEST_F(configuration_test, NestedFieldErrorNamesThePath)
+{
+    nlohmann::json j;
+    j["app"]["server"]["port"] = "not_a_number";
+    write_json(j);
+
+    configuration::configuration config{config_path.string()};
+
+    try {
+        (void)config.get<Application>("app");
+        FAIL() << "expected configuration::error";
+    } catch (const configuration::error& failure) {
+        const std::string message{failure.what()};
+        EXPECT_THAT(message, ::testing::HasSubstr("field 'server'"));
+        EXPECT_THAT(message, ::testing::HasSubstr("field 'port'"));
+    }
+}
+
+TEST_F(configuration_test, ArrayElementErrorNamesTheIndex)
+{
+    nlohmann::json j;
+    j["ports"] = {8080, "not_a_number"};
+    write_json(j);
+
+    configuration::configuration config{config_path.string()};
+
+    try {
+        (void)config.get<std::vector<int>>("ports");
+        FAIL() << "expected configuration::error";
+    } catch (const configuration::error& failure) {
+        EXPECT_THAT(std::string{failure.what()}, ::testing::HasSubstr("element 1"));
+    }
+}
+
+TEST_F(configuration_test, TryGetReturnsNulloptForMissingKey)
+{
+    write_json({{"port", 8080}, {"path", "/tmp/test"}});
+
+    configuration::configuration config{config_path.string()};
+
+    EXPECT_FALSE(config.try_get<int>("missing"));
+    EXPECT_EQ(config.try_get<int>("port").value(), 8080);
+    EXPECT_FALSE(config.try_get<std::string>("nonexistent"));
+    EXPECT_EQ(config.try_get<std::string>("path").value(), "/tmp/test");
+}
+
+TEST_F(configuration_test, TryGetOnTypedObject)
+{
+    nlohmann::json j;
+    j["cache"] = {{"enabled", false}};
+    write_json(j);
+
+    configuration::configuration config{config_path.string()};
+
+    const auto present = config.try_get<Cache>("cache");
+    ASSERT_TRUE(present.has_value());
+    EXPECT_FALSE(present->enabled);
+    EXPECT_FALSE(config.try_get<Cache>("missing").has_value());
+}
+
+TEST_F(configuration_test, TryGetThrowsOnConversionError)
+{
+    write_json({{"port", "not_a_number"}});
+
+    configuration::configuration config{config_path.string()};
+    EXPECT_THROW((void)config.try_get<int>("port"), std::runtime_error);
+}
+
+// ---------------------------------------------------------------------------
+// File handling
+// ---------------------------------------------------------------------------
+
 TEST_F(configuration_test, MalformedJsonThrows)
 {
     std::ofstream{config_path} << "{ invalid json }";
@@ -338,11 +505,96 @@ TEST_F(configuration_test, MissingFileThrows)
         std::runtime_error);
 }
 
+// ---------------------------------------------------------------------------
+// Value semantics: the document moved behind a handle, so copy and move need
+// their own coverage.
+// ---------------------------------------------------------------------------
+
 TEST_F(configuration_test, DefaultConstructorCreatesEmptyJson)
 {
     configuration::configuration config;
     EXPECT_EQ(config.get<int>("missing", 42), 42);
     EXPECT_FALSE(config.has("anything"));
+}
+
+TEST_F(configuration_test, CopyIsIndependentOfTheOriginal)
+{
+    write_json({{"port", 8080}});
+
+    configuration::configuration original{config_path.string()};
+    auto copy = original;
+
+    copy.set("port", 9090);
+
+    EXPECT_EQ(original.get<int>("port"), 8080);
+    EXPECT_EQ(copy.get<int>("port"), 9090);
+}
+
+TEST_F(configuration_test, CopyAssignmentIsIndependent)
+{
+    write_json({{"port", 8080}});
+
+    configuration::configuration source{config_path.string()};
+    configuration::configuration target;
+
+    target = source;
+    target.set("port", 9090);
+
+    EXPECT_EQ(source.get<int>("port"), 8080);
+    EXPECT_EQ(target.get<int>("port"), 9090);
+}
+
+TEST_F(configuration_test, MovePreservesTheDocument)
+{
+    write_json({{"port", 8080}, {"host", "0.0.0.0"}});
+
+    configuration::configuration source{config_path.string()};
+    configuration::configuration moved{std::move(source)};
+
+    EXPECT_EQ(moved.get<int>("port"), 8080);
+    EXPECT_EQ(moved.get<std::string>("host"), "0.0.0.0");
+}
+
+TEST_F(configuration_test, MoveAssignmentPreservesTheDocument)
+{
+    write_json({{"port", 8080}});
+
+    configuration::configuration source{config_path.string()};
+    configuration::configuration target;
+
+    target = std::move(source);
+    EXPECT_EQ(target.get<int>("port"), 8080);
+}
+
+// The header-only version left a moved-from object holding an empty document.
+// Behind a handle that becomes a null pointer, so the safe behaviour is spelled
+// out here instead.
+TEST_F(configuration_test, MovedFromObjectReportsAbsentKeys)
+{
+    write_json({{"port", 8080}});
+
+    configuration::configuration moved_from{config_path.string()};
+    configuration::configuration destination{std::move(moved_from)};
+
+    // The destination owns the document...
+    EXPECT_EQ(destination.get<int>("port"), 8080);
+
+    // ...and the husk reports every key as absent instead of dereferencing a
+    // null handle, while anything that would write says so clearly.
+    EXPECT_FALSE(moved_from.has("port"));
+    EXPECT_EQ(moved_from.get<int>("port", -1), -1);
+    EXPECT_THROW(moved_from.set("port", 1), std::runtime_error);
+    EXPECT_THROW(moved_from.save(), std::runtime_error);
+    EXPECT_THROW(moved_from.save_as(config_path.string()), std::runtime_error);
+}
+
+// ---------------------------------------------------------------------------
+// Writing
+// ---------------------------------------------------------------------------
+
+TEST_F(configuration_test, DefaultConfigPathIsPublished)
+{
+    EXPECT_EQ(configuration::default_config_path, "./config.json");
 }
 
 TEST_F(configuration_test, DefaultConstructorSavesToDefaultPath)
@@ -358,9 +610,7 @@ TEST_F(configuration_test, DefaultConstructorSavesToDefaultPath)
 
     fs::current_path(previous);
 
-    std::ifstream file{test_dir / "config.json"};
-    ASSERT_TRUE(file.is_open());
-    nlohmann::json saved = nlohmann::json::parse(file);
+    const auto saved = read_saved(test_dir / "config.json");
     EXPECT_EQ(saved["value"], 42);
 }
 
@@ -371,8 +621,7 @@ TEST_F(configuration_test, LoadedPathTakesPrecedenceOverDefaultPath)
     config.set("port", 9090);
     config.save();
 
-    std::ifstream file{config_path};
-    nlohmann::json saved = nlohmann::json::parse(file);
+    const auto saved = read_saved(config_path);
     EXPECT_EQ(saved["port"], 9090);
 }
 
@@ -382,10 +631,12 @@ TEST_F(configuration_test, SetPrimitiveValue)
     config.set("port", 8080);
     config.set("enabled", true);
     config.set("name", std::string{"test"});
+    config.set("ratio", 2.5);
 
     EXPECT_EQ(config.get<int>("port"), 8080);
     EXPECT_TRUE(config.get<bool>("enabled"));
     EXPECT_EQ(config.get<std::string>("name"), "test");
+    EXPECT_DOUBLE_EQ(config.get<double>("ratio"), 2.5);
 }
 
 TEST_F(configuration_test, SetNestedValue)
@@ -417,17 +668,67 @@ TEST_F(configuration_test, SetThrowsOnNonObjectPath)
     EXPECT_THROW(config.set("port.host", "localhost"), std::runtime_error);
 }
 
-TEST_F(configuration_test, SaveWritesToFile)
+TEST_F(configuration_test, SetThrowsOnEmptyKey)
 {
     configuration::configuration config;
-    config.set("port", 8080);
-    config.set("host", "0.0.0.0");
+    EXPECT_THROW(config.set("", 1), std::runtime_error);
+    EXPECT_FALSE(config.has(""));
+}
+
+TEST_F(configuration_test, SetTypedObjectRoundTrips)
+{
+    configuration::configuration config;
+    config.set("server", Server{"0.0.0.0", 3000});
+
+    EXPECT_EQ(config.get<std::string>("server.host"), "0.0.0.0");
+    EXPECT_EQ(config.get<int>("server.port"), 3000);
+
+    const auto server = config.get<Server>("server");
+    EXPECT_EQ(server.host, "0.0.0.0");
+    EXPECT_EQ(server.port, 3000);
+}
+
+TEST_F(configuration_test, SetTypedArrayRoundTrips)
+{
+    const std::vector<Account> accounts{
+        Account{"work", "imap.work.com", 993, "me@work.com", "pw1", "work"},
+        Account{"home", "imap.home.com", 993, "me@home.com", "pw2", "home"}
+    };
+
+    configuration::configuration config;
+    config.set("accounts", accounts);
+
+    const auto restored = config.get<std::vector<Account>>("accounts");
+
+    ASSERT_EQ(restored.size(), 2u);
+    EXPECT_EQ(restored[0].username, "me@work.com");
+    EXPECT_EQ(restored[1].save_folder, "home");
+}
+
+TEST_F(configuration_test, SetReplacesNodeOfTheWrongKind)
+{
+    configuration::configuration config;
+    config.set("server", Server{"0.0.0.0", 3000});
+    config.set("server", 5);
+
+    EXPECT_EQ(config.get<int>("server"), 5);
+}
+
+TEST_F(configuration_test, SaveWritesNestedDocumentToDisk)
+{
+    configuration::configuration config;
+    config.set("server.host", "0.0.0.0");
+    config.set("server.port", 3000);
+    config.set("accounts", std::vector<Account>{
+        Account{"work", "imap.work.com", 993, "me@work.com", "pw1", "work"}
+    });
     config.save_as(config_path.string());
 
-    std::ifstream file{config_path};
-    nlohmann::json saved = nlohmann::json::parse(file);
-    EXPECT_EQ(saved["port"], 8080);
-    EXPECT_EQ(saved["host"], "0.0.0.0");
+    const auto saved = read_saved(config_path);
+    EXPECT_EQ(saved["server"]["host"], "0.0.0.0");
+    EXPECT_EQ(saved["server"]["port"], 3000);
+    ASSERT_TRUE(saved["accounts"].is_array());
+    EXPECT_EQ(saved["accounts"][0]["username"], "me@work.com");
 }
 
 TEST_F(configuration_test, SaveAsWritesToDifferentPath)
@@ -435,12 +736,10 @@ TEST_F(configuration_test, SaveAsWritesToDifferentPath)
     configuration::configuration config;
     config.set("value", 42);
 
-    auto save_path = test_dir / "output.json";
+    const auto save_path = test_dir / "output.json";
     config.save_as(save_path.string());
 
-    std::ifstream file{save_path};
-    nlohmann::json saved = nlohmann::json::parse(file);
-    EXPECT_EQ(saved["value"], 42);
+    EXPECT_EQ(read_saved(save_path)["value"], 42);
 }
 
 TEST_F(configuration_test, SaveAsThrowsOnInvalidPath)
@@ -449,4 +748,17 @@ TEST_F(configuration_test, SaveAsThrowsOnInvalidPath)
     config.set("value", 42);
 
     EXPECT_THROW(config.save_as("/nonexistent/directory/config.json"), std::runtime_error);
+}
+
+TEST_F(configuration_test, ReloadSeesWhatSaveWrote)
+{
+    {
+        configuration::configuration config;
+        config.set("server.port", 3000);
+        config.save_as(config_path.string());
+    }
+
+    const configuration::configuration reloaded{config_path.string()};
+    EXPECT_EQ(reloaded.get<int>("server.port"), 3000);
+    EXPECT_EQ(reloaded.get<Server>("server").port, 3000);
 }

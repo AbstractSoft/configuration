@@ -1,70 +1,76 @@
 # configuration
 
-A header-only C++23 configuration library with compile-time reflection.
+A C++23 configuration library with compile-time reflection, built on named
+modules. JSON parsing lives inside a shared library, so consumers import one
+module and never see the JSON implementation.
 
-## First release
+## Releases
 
 The first release, v1.0.3, covers the complete LeanPub course [How to Build a
 Typed JSON Configuration Library in Modern
-C++](https://leanpub.com/c/modern_cpp23_config_lib). Every step described in
-the course is implemented there: dot-notation traversal, typed objects through
-compile-time reflection, partial JSON handling, error reporting, CMake
-integration, and the test suite. The current release, v1.0.4, changes one
-detail: `save()` now works on a default-constructed object.
+C++](https://leanpub.com/c/modern_cpp23_config_lib) — dot-notation traversal,
+typed objects through compile-time reflection, partial JSON handling, error
+reporting, CMake integration and the test suite, all as a header-only library.
+v1.0.4 fixed where `save()` writes for a default-constructed object.
 
-## Features
+**v2.0.0 is the modules migration, and it deliberately diverges from the
+course code.** It is no longer header-only, it links dynamically, and it hides
+the JSON library behind an opaque interface. Stay on the 1.x line for code that
+matches the book.
 
-- **Single read** — the JSON file is parsed once, in the constructor, then
-  served from memory. Lookups never touch disk.
-- **Dot-separated keys** — access nested JSON values with
-  `config.get<int>("server.port")`.
-- **Typed objects via reflection** — define structs with `reflectable<T>` and
-  `fields()` to automatically map JSON to C++ types.
-- **Partial JSON support** — missing fields keep their C++ default values
-  instead of throwing.
-- **Three query APIs** — `get<T>()` with a default, `try_get<T>()` returning
-  `std::optional<T>`, and `has()` to check key existence.
-- **Write support** — `set()` updates a value and creates intermediate objects
-  on the way; `save()` and `save_as()` write the result back to disk.
-- **Rich error messages** — field-level errors include the field name for easy
-  debugging.
-- **Header-only** — no build step required, just include the headers.
+## Why modules here
+
+A module cannot re-export a third-party header on current tooling: including
+`json.hpp` in the module purview collides with SDK declarations, and entities
+brought in through the global module fragment stay invisible to importers. The
+JSON types therefore do not appear in the interface at all. Reads go through an
+opaque `json_view`, writes through an opaque `json_writer`, and `json.hpp` is
+compiled once, in one translation unit, inside the library.
+
+What that buys, measured on Apple silicon, clang 23.1.6, best of 5:
+
+| Consumer translation unit | Front-end time |
+| --- | --- |
+| v1.x: `#include <nlohmann/json.hpp>` | 452 ms |
+| v2.0: `import configuration;` | 27 ms |
+
+Per file that is 16x cheaper, and it is paid again by every additional
+translation unit. It does **not** make this repository's own build faster —
+there is one consumer here — and the JSON templates are no longer instantiated
+into every binary that uses the library.
+
+Three more things fall out of the boundary: ODR violations surface at compile
+time rather than link time, macros from the JSON library cannot leak into a
+consumer, and a consumer that tries to name `nlohmann::json` without asking for
+it gets `use of undeclared identifier` — the encapsulation is enforced by the
+build, guarded by the `configuration_consumer_smoke` target.
 
 ## Requirements
 
-- C++23 compiler (Apple Clang 15+, GCC 12+, Clang 15+)
-- CMake 3.5 or newer
-- [nlohmann/json](https://github.com/nlohmann/json) v3.11+ (fetched
-  automatically via CMake FetchContent)
+- LLVM/Clang 21 or newer. Verified on Homebrew clang 23.1.6.
+  **Apple clang is not supported**: it has no named-module support, and the
+  CMake configuration stops with a message pointing at the flag to set.
+- CMake 3.30 or newer, with Ninja. Verified on CMake 4.5.1 and Ninja 1.13.2.
+- A JSON library for the build of the library itself: nlohmann/json v3.11.3,
+  fetched by CMake and kept a private dependency.
+
+`import std;` is not used. The libc++ in this Homebrew bottle ships a module
+map but no standard-library module, so `import std;` fails with `module 'std'
+not found`. The standard headers this library exposes come from the global
+module fragment instead, which is the supported path for a toolchain without a
+prebuilt `std`.
 
 ## Usage
 
-### Primitive types
-
 ```cpp
-#include "configuration.hpp"
+import configuration;
 
-configuration::configuration config{"config.json"};
+#include <iostream>
+#include <string>
+#include <tuple>
+#include <vector>
 
-bool enabled   = config.get<bool>("enabled", false);
-int port       = config.get<int>("port", 8080);
-double timeout = config.get<double>("timeout");
-
-// Optional access
-if (const auto path = config.try_get<std::string>("cache.path")) {
-    std::cout << *path << '\n';
-}
-
-// Key existence check
-if (config.has("server.host")) { ... }
-```
-
-### Typed structs with reflection
-
-```cpp
-#include "field_reflection.hpp"
-
-struct Server : reflectable<Server>
+struct Server
 {
     std::string host = "127.0.0.1";
     int port = 8080;
@@ -72,68 +78,90 @@ struct Server : reflectable<Server>
     static constexpr auto fields()
     {
         return std::tuple{
-            field{"host", &Server::host},
-            field{"port", &Server::port}
+            configuration::field{"host", &Server::host},
+            configuration::field{"port", &Server::port}
         };
     }
 };
 
-// JSON: { "server": { "host": "0.0.0.0" } }
-auto server = config.get<Server>("server");
-// server.host == "0.0.0.0", server.port == 8080 (C++ default preserved)
-```
-
-`reflectable`, `field` and `has_fields` are declared at global scope, so they
-need no namespace qualifier. Field names must be string literals: they are held
-as `std::string_view`, so a temporary `std::string` would dangle.
-
-### Nested reflectable types
-
-```cpp
-struct Application : reflectable<Application>
+int main()
 {
-    Server server;
-    Cache cache;
+    configuration::configuration config{"config.json"};
 
-    static constexpr auto fields()
-    {
-        return std::tuple{
-            field{"server", &Application::server},
-            field{"cache", &Application::cache}
-        };
-    }
-};
+    int port = config.get<int>("server.port", 8080);
+    auto path = config.try_get<std::string>("cache.path");
+    bool present = config.has("server.host");
 
-auto app = config.get<Application>("app");
-// app.server.port, app.cache.enabled
+    Server server = config.get<Server>("server");   // absent keys keep defaults
+    auto servers = config.get<std::vector<Server>>("servers");
+}
 ```
 
-A reflectable struct also works as an array element:
+`reflectable<T>` is gone: it existed only to inject the hooks the old JSON
+mapping needed. A type is bindable when it has a `fields()` function, and the
+`has_fields` concept checks it.
+
+### Writing and saving
 
 ```cpp
-auto accounts = config.get<std::vector<Account>>("accounts");
-```
+configuration::configuration config;              // empty document
 
-### Creating and saving a configuration
-
-The default constructor starts with an empty document, which is what you want
-when writing a file for the first time. `set()` accepts dotted keys and creates
-the intermediate objects it needs.
-
-```cpp
-configuration::configuration config;
-
-config.set("server.host", "0.0.0.0");
+config.set("server.host", "0.0.0.0");             // creates intermediate objects
 config.set("server.port", 3000);
-config.set("cache.enabled", false);
+config.set("servers", std::vector<Server>{{"0.0.0.0", 80}});
 
-config.save();                  // writes ./config.json
-config.save_as("staging.json"); // or anywhere else
+config.save();                  // to the loaded path, or ./config.json
+config.save_as("staging.json"); // anywhere else
 ```
 
-`save()` writes to the path the file was loaded from. A default-constructed
-object has no loaded path, so it falls back to
-`configuration::default_config_path`, which is `"./config.json"`.
+Supported element types for `get<T>()`, `try_get<T>()` and `set()`: `bool`,
+integers, floating point numbers, `std::string` and anything writable as a
+string, `std::vector` of those, and any type with `fields()`. The constraint is
+a concept on the public entry points, so an unsupported type is reported at the
+call site.
+
+### Errors
+
+Every failure — a file that cannot be opened, malformed JSON, a value that will
+not convert, a write path that hits a non-object — throws
+`configuration::error`, which derives from `std::runtime_error`. Messages name
+the key that was asked for, and nested types and array elements chain their
+names. These are the strings the library actually prints:
+
+```text
+key 'server.port': configuration: expected a number, found a string
+key 'ports': element 1: configuration: expected a number, found a string
+key 'app': field 'server': field 'port': configuration: ...
+```
+
+## Integrate it
+
+```cmake
+add_subdirectory(configuration)
+target_link_libraries(your_target PRIVATE configuration::configuration)
+```
+
+Then write `import configuration;` in the translation units that use it. The
+dependency is linked `PRIVATE` on purpose: consumers get no nlohmann include
+directory. Build it as a static library with
+`-DCONFIGURATION_LIBRARY_TYPE=STATIC` if you need a single artifact.
+
+## Build and test this repository
+
+```bash
+cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTS=ON \
+    -DCMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++
+cmake --build build
+cd build && ctest --output-on-failure
+```
+
+45 unit tests cover primitives, number widening, nested keys, typed objects,
+partial JSON, arrays including `std::vector<bool>`, error messages, copy and
+move semantics, the write APIs and saving. `ctest` also runs the
+`encapsulation` test, which is the consumer smoke target described above.
+
+Add `-DENABLE_SANITIZERS=ON` for AddressSanitizer and
+UndefinedBehaviorSanitizer in Debug builds.
 
 ## JSON format
 
@@ -152,52 +180,44 @@ object has no loaded path, so it falls back to
 }
 ```
 
-## Build
-
-### CMake
-
-```bash
-cmake -B cmake-build-debug -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTS=ON
-cmake --build cmake-build-debug
-cd cmake-build-debug && ctest --output-on-failure
-```
-
-### Sanitizers
-
-```bash
-cmake -B cmake-build-debug -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTS=ON \
-    -DENABLE_SANITIZERS=ON
-cmake --build cmake-build-debug
-```
-
 ## API Reference
 
-| Method | Description |
+| Name | Description |
 | --- | --- |
-| `configuration()` | Empty document; no file read, saves to `./config.json`. |
+| `configuration()` | Empty document; reads nothing, saves to `./config.json`. |
 | `configuration(path)` | Reads and parses `path` immediately. |
 | `get<T>(key, default_value)` | Value at `key`, or `default_value` if absent. |
 | `try_get<T>(key)` | `std::optional<T>` — `nullopt` if the key is absent. |
 | `has(key)` | `true` if `key` exists, as a leaf or an intermediate node. |
 | `set(key, value)` | Writes `value` at `key`, creating intermediate objects. |
 | `save()` | Writes to the loaded path, falling back to `./config.json`. |
-| `save_as(path)` | Writes the document to `path`, indented by 4 spaces. |
+| `save_as(path)` | Writes to `path`, indented by 4 spaces. |
+| `field` | A name and a pointer-to-member, one entry of `fields()`. |
+| `has_fields` | Concept: `T::fields()` returns a tuple of `field`. |
+| `error` | The only exception type this library throws. |
+| `default_config_path` | `"./config.json"`. |
 
-Every lookup takes a dotted `key`; an empty key is treated as absent. Methods
-throw `std::runtime_error` when the file cannot be opened or parsed, when a key
-exists but cannot be converted to `T`, when a `set()` path segment is not an
-object, and field-level conversion failures name the offending field.
+Keys are dot-separated; an empty key is never present, and `set("", value)`
+throws.
 
-For struct types, `T` must either inherit `reflectable<T>` or be one nlohmann
-knows how to convert — including containers of such types.
+## Migrating from 1.x
 
-## Learn How This Was Built
-
-If you want a step-by-step walkthrough of every design decision — CRTP
-reflection, dot-notation traversal, CMake integration, and testing — the full
-course is available on LeanPub:
-[How to Build a Typed JSON Configuration Library in Modern
-C++](https://leanpub.com/c/modern_cpp23_config_lib)
+- `#include "configuration.hpp"` becomes `import configuration;`.
+- `configuration::configuration` is unchanged; it now lives in a compiled
+  library, so you link `configuration::configuration` instead of adding an
+  include directory.
+- `reflectable<T>` is removed. Delete the base class; `fields()` is enough.
+- `field` and `has_fields` moved from the global namespace into
+  `namespace configuration`.
+- `nlohmann::json` no longer appears anywhere in the interface. Code that read
+  JSON through the library is unaffected; code that reached for
+  `nlohmann::json` itself now needs its own dependency on it.
+- The `from_json`/`to_json` hooks `reflectable<T>` injected are gone with it.
+  Serialising a bound struct into a `nlohmann::json` of your own now takes
+  `NLOHMANN_DEFINE_TYPE_*` or your own serializer — the library writes structs
+  into documents through `set()`.
+- `std::runtime_error` becomes `configuration::error`, which derives from it,
+  so existing catch handlers keep working.
 
 ## License
 
