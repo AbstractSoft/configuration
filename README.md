@@ -4,12 +4,13 @@ A header-only C++23 configuration library with compile-time reflection.
 
 ## First release
 
-This release, v1.0.3, covers the complete LeanPub course [How to Build a
+The first release, v1.0.3, covers the complete LeanPub course [How to Build a
 Typed JSON Configuration Library in Modern
 C++](https://leanpub.com/c/modern_cpp23_config_lib). Every step described in
-the course is implemented here: dot-notation traversal, typed objects through
+the course is implemented there: dot-notation traversal, typed objects through
 compile-time reflection, partial JSON handling, error reporting, CMake
-integration, and the test suite.
+integration, and the test suite. The current release, v1.0.4, changes one
+detail: `save()` now works on a default-constructed object.
 
 ## Features
 
@@ -126,12 +127,13 @@ config.set("server.host", "0.0.0.0");
 config.set("server.port", 3000);
 config.set("cache.enabled", false);
 
-config.save_as("config.json"); // write somewhere else
-config.save();                 // write back to the loaded path
+config.save();                  // writes ./config.json
+config.save_as("staging.json"); // or anywhere else
 ```
 
-`save()` reuses the path the file was loaded from, so it needs the path
-constructor. Use `save_as()` on a default-constructed object.
+`save()` writes to the path the file was loaded from. A default-constructed
+object has no loaded path, so it falls back to
+`configuration::default_config_path`, which is `"./config.json"`.
 
 ## JSON format
 
@@ -172,13 +174,13 @@ cmake --build cmake-build-debug
 
 | Method | Description |
 | --- | --- |
-| `configuration()` | Empty document, no file touched yet. |
+| `configuration()` | Empty document; no file read, saves to `./config.json`. |
 | `configuration(path)` | Reads and parses `path` immediately. |
 | `get<T>(key, default_value)` | Value at `key`, or `default_value` if absent. |
 | `try_get<T>(key)` | `std::optional<T>` — `nullopt` if the key is absent. |
 | `has(key)` | `true` if `key` exists, as a leaf or an intermediate node. |
 | `set(key, value)` | Writes `value` at `key`, creating intermediate objects. |
-| `save()` | Writes the document to the path it was loaded from. |
+| `save()` | Writes to the loaded path, falling back to `./config.json`. |
 | `save_as(path)` | Writes the document to `path`, indented by 4 spaces. |
 
 Every lookup takes a dotted `key`; an empty key is treated as absent. Methods
