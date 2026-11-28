@@ -145,8 +145,15 @@ add_library(configuration SHARED
 add_dependencies(configuration create_output_dir)
 add_library(${PROJECT_NAME}::${PROJECT_NAME} ALIAS ${PROJECT_NAME})
 
+# One partition file per type. The primary interface unit re-exports them all,
+# so consumers still write a single import configuration;.
 target_sources(configuration PUBLIC FILE_SET CXX_MODULES FILES
         src/configuration.cppm
+        src/configuration_error.cppm
+        src/configuration_field.cppm
+        src/configuration_json.cppm
+        src/configuration_bind.cppm
+        src/configuration_document.cppm
 )
 
 # The JSON library is a private dependency on purpose: json.hpp is included by

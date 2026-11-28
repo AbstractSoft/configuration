@@ -94,18 +94,52 @@ exception, and any sanitizer report, is a bug in the binding or the traversal.
 
 ## Structure
 
-- `src/configuration.cppm` — module interface unit: `configuration`, `field`,
-  `has_fields`, `error`, `default_config_path`, and the `detail` machinery the
-  public templates instantiate
+- `src/configuration.cppm` — primary module interface unit. It contains no
+  declarations of its own, only the `export import` of the five partitions, so
+  a consumer writes one `import configuration;` and sees the whole surface
+- `src/configuration_error.cppm` — partition `:error`: `error`,
+  `default_config_path`, and the forward declaration of `configuration`. The
+  foundation, it imports nothing
+- `src/configuration_field.cppm` — partition `:field`: `field`, its deduction
+  guide, `detail::is_field`, `detail::is_vector` and the `has_fields` concept
+- `src/configuration_json.cppm` — partition `:json`: `detail::kind`,
+  `detail::json_view`, `detail::json_writer`. No type from the JSON library
+  appears in it
+- `src/configuration_bind.cppm` — partition `:bind`: the `detail` concepts and
+  the recursive `bind`/`store` machinery, plus `max_bind_depth`
+- `src/configuration_document.cppm` — partition `:document`: the
+  `configuration` class itself
 - `src/configuration_impl.cpp` — module implementation unit. The only file in
   the project that includes `nlohmann/json.hpp`, in its global module fragment
+
 - `tests/configuration_test.cpp` — unit tests (synthetic JSON, temp files)
 - `tests/consumer_smoke.cpp` — the firewall guard, see below
+- `tests/fuzz_configuration.cpp` — fuzz target, not in the build, see Fuzzing
 - `CMakeLists.txt` — CMake 3.30+, FetchContent for nlohmann/json v3.11.3
   (private) + GoogleTest v1.14.0 (tests only)
 - `.clang-tidy` — minimal check set, defaults cleared
 - `CMakePresets.json` — `debug` and `release`, and matching build and test
   presets. Keep it to those two.
+
+## Module partitions
+
+Dependency order, which must stay acyclic:
+`:error` ← `:field`, `:json` ← `:bind` ← `:document`. The primary unit imports
+nothing itself; it only re-exports.
+
+Adding a type means adding a partition file, listing it in the
+`FILE_SET CXX_MODULES` block, and re-exporting it from the primary interface.
+
+Splitting one module across files is organisation, not build speed. Measured
+rebuild of all targets, best of 3, Apple silicon, clang 23.1.6, Ninja:
+
+| Touched file | Partitions | Single interface |
+| --- | --- | --- |
+| a module interface unit | 3045 ms | 2493 ms |
+| the implementation unit | 1607 ms | 1557 ms |
+
+Any partition change rebuilds the module BMI and every importer, so the split
+costs about half a second per interface edit and buys nothing in build time.
 
 ## The firewall — keep it intact
 
@@ -169,6 +203,12 @@ chars for variables, parameters, loop counters, exceptions, bindings). Default
 checks are cleared — only listed rules apply.
 
 ## Gotchas
+
+- Each partition opens its own `export namespace configuration { ... }`, and
+  `:json` and `:bind` must also re-open `namespace detail` inside it. A
+  declaration that lands in `configuration` instead of `configuration::detail`
+  silently changes the interface, and the implementation unit then fails with
+  `out-of-line definition does not match any declaration`.
 
 - Catch `json_t::exception`, never `json_t::parse_error`, in `parse_into`. A
   number that overflows a double comes out as

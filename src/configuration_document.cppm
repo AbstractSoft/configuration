@@ -1,0 +1,120 @@
+/*
+ * Configuration library
+ *
+ * Copyright (C) 2026 Eduard Ghergu, PhD <eduard.ghergu@professional-programmer.com>
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Module partition :document of the configuration module.
+// The class callers use: the document itself.
+
+module;
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+
+export module configuration:document;
+
+import :error;
+import :field;
+import :json;
+import :bind;
+
+export namespace configuration
+{
+    // A JSON document plus the file it came from. The document is held by value:
+    // copying a configuration copies the parsed JSON and nothing else.
+    class configuration
+    {
+    public:
+        // Reads nothing. The document starts as an empty object and save()
+        // writes to default_config_path.
+        configuration();
+
+        // Reads and parses config_path immediately: there is no lazy loading.
+        // Throws error when the file cannot be opened or is not valid JSON.
+        explicit configuration(std::string_view config_path);
+
+        ~configuration();
+
+        configuration(const configuration& other);
+        configuration(configuration&& source) noexcept;
+        configuration& operator=(const configuration& other);
+        configuration& operator=(configuration&& source) noexcept;
+
+        // Value at key, or default_value when the key is absent. Throws error
+        // when the key exists but cannot be converted to T.
+        template <detail::bindable T>
+        [[nodiscard]] T get(std::string_view key, T default_value = {}) const
+        {
+            const auto node = find(key);
+            if (!node.is_valid())
+            {
+                return default_value;
+            }
+
+            T result{};
+            detail::bind_named(result, node, key);
+            return result;
+        }
+
+        // Value at key as std::optional<T>, or std::nullopt when the key is
+        // absent. Throws error when the key exists but cannot be converted to T.
+        template <detail::bindable T>
+        [[nodiscard]] std::optional<T> try_get(std::string_view key) const
+        {
+            const auto node = find(key);
+            if (!node.is_valid())
+            {
+                return std::nullopt;
+            }
+
+            T result{};
+            detail::bind_named(result, node, key);
+            return result;
+        }
+
+        // True when key exists, as a leaf or as an intermediate node. An empty
+        // key is never present.
+        [[nodiscard]] bool has(std::string_view key) const;
+
+        // Writes value at key, creating the intermediate objects the path needs.
+        // Throws error when a path segment exists and is not an object.
+        template <detail::bindable T>
+        void set(std::string_view key, const T& value)
+        {
+            detail::store(find_for_write(key), value);
+        }
+
+        // Writes the document to the path it was loaded from, or to
+        // default_config_path when the object was default-constructed.
+        void save() const;
+
+        // Writes the document to path, indented by four spaces. Throws error
+        // when the path cannot be opened for writing.
+        void save_as(std::string_view path) const;
+
+    private:
+        // Owns the parsed JSON. Defined in the implementation unit, where the
+        // JSON library is visible.
+        struct document;
+
+        [[nodiscard]] detail::json_view find(std::string_view key) const;
+        [[nodiscard]] detail::json_writer find_for_write(std::string_view key);
+
+        std::unique_ptr<document> document_;
+        std::string config_path_{default_config_path};
+    };
+} // namespace configuration

@@ -158,7 +158,8 @@ target_link_libraries(your_target PRIVATE configuration::configuration)
 
 Then write `import configuration;` in the translation units that use it. The
 dependency is linked `PRIVATE` on purpose: consumers get no nlohmann include
-directory.
+directory. The module is split into interface partitions, one type per file, but
+that is an implementation detail of the library: the import is unchanged.
 
 ## Build and test this repository
 
