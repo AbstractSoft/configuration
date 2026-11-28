@@ -31,6 +31,8 @@ namespace configuration
     class configuration
     {
     public:
+        // Empty document. Writes to default_config_path unless save_as() says
+        // otherwise; no file is read.
         configuration() = default;
 
         explicit configuration(const std::string_view config_path)
@@ -116,7 +118,8 @@ namespace configuration
             }
         }
 
-        // Saves the current JSON state to the config file.
+        // Saves the current JSON state to the config file it was loaded from,
+        // or to default_config_path when the object was default-constructed.
         void save() const
         {
             save_as(config_path_);
@@ -209,7 +212,7 @@ namespace configuration
             }
         }
 
-        std::string config_path_;
+        std::string config_path_ = default_config_path;
         nlohmann::json json_ = nlohmann::json::object();
     };
 } // namespace configuration

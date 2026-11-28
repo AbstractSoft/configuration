@@ -345,6 +345,37 @@ TEST_F(configuration_test, DefaultConstructorCreatesEmptyJson)
     EXPECT_FALSE(config.has("anything"));
 }
 
+TEST_F(configuration_test, DefaultConstructorSavesToDefaultPath)
+{
+    // save() on a default-constructed object uses default_config_path, which is
+    // relative; run the save inside the fixture's temp directory and restore.
+    const auto previous = fs::current_path();
+    fs::current_path(test_dir);
+
+    configuration::configuration config;
+    config.set("value", 42);
+    config.save();
+
+    fs::current_path(previous);
+
+    std::ifstream file{test_dir / "config.json"};
+    ASSERT_TRUE(file.is_open());
+    nlohmann::json saved = nlohmann::json::parse(file);
+    EXPECT_EQ(saved["value"], 42);
+}
+
+TEST_F(configuration_test, LoadedPathTakesPrecedenceOverDefaultPath)
+{
+    write_json({{"port", 8080}});
+    configuration::configuration config{config_path.string()};
+    config.set("port", 9090);
+    config.save();
+
+    std::ifstream file{config_path};
+    nlohmann::json saved = nlohmann::json::parse(file);
+    EXPECT_EQ(saved["port"], 9090);
+}
+
 TEST_F(configuration_test, SetPrimitiveValue)
 {
     configuration::configuration config;
