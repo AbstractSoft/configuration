@@ -2,25 +2,39 @@
 
 A header-only C++23 configuration library with compile-time reflection.
 
+## First release
+
+This release, v1.0.3, covers the complete LeanPub course [How to Build a
+Typed JSON Configuration Library in Modern
+C++](https://leanpub.com/c/modern_cpp23_config_lib). Every step described in
+the course is implemented here: dot-notation traversal, typed objects through
+compile-time reflection, partial JSON handling, error reporting, CMake
+integration, and the test suite.
+
 ## Features
 
-- **Lazy loading** — JSON file parsed on first access, then cached in memory.
-- **Dot-separated keys** — access nested JSON values with `config.get<int>("server.port")`.
-- **Typed objects via reflection** — define structs with `reflectable<T>` and `fields()` to automatically map JSON to C++ types.
-- **Partial JSON support** — missing fields keep their C++ default values instead of throwing.
-- **Three query APIs** — `get<T>()` with default, `try_get<T>()` returning `std::optional<T>`, and `has()` to check key existence.
-- **Rich error messages** — field-level errors include the field name for easy debugging.
+- **Single read** — the JSON file is parsed once, in the constructor, then
+  served from memory. Lookups never touch disk.
+- **Dot-separated keys** — access nested JSON values with
+  `config.get<int>("server.port")`.
+- **Typed objects via reflection** — define structs with `reflectable<T>` and
+  `fields()` to automatically map JSON to C++ types.
+- **Partial JSON support** — missing fields keep their C++ default values
+  instead of throwing.
+- **Three query APIs** — `get<T>()` with a default, `try_get<T>()` returning
+  `std::optional<T>`, and `has()` to check key existence.
+- **Write support** — `set()` updates a value and creates intermediate objects
+  on the way; `save()` and `save_as()` write the result back to disk.
+- **Rich error messages** — field-level errors include the field name for easy
+  debugging.
 - **Header-only** — no build step required, just include the headers.
 
 ## Requirements
 
 - C++23 compiler (Apple Clang 15+, GCC 12+, Clang 15+)
-- [nlohmann/json](https://github.com/nlohmann/json) v3.11+ (fetched automatically via CMake FetchContent)
-
-## Learn How This Was Built
-
-If you want a step-by-step walkthrough of every design decision — CRTP reflection, dot-notation traversal, CMake integration, and testing — the full course is available on LeanPub:
-[How to Build a Typed JSON Configuration Library in Modern C++](https://leanpub.com/c/modern_cpp23_config_lib)
+- CMake 3.5 or newer
+- [nlohmann/json](https://github.com/nlohmann/json) v3.11+ (fetched
+  automatically via CMake FetchContent)
 
 ## Usage
 
@@ -29,14 +43,14 @@ If you want a step-by-step walkthrough of every design decision — CRTP reflect
 ```cpp
 #include "configuration.hpp"
 
-configuration::Configuration config("config.json");
+configuration::configuration config{"config.json"};
 
-bool enabled = config.get<bool>("enabled", false);
-int port     = config.get<int>("port", 8080);
+bool enabled   = config.get<bool>("enabled", false);
+int port       = config.get<int>("port", 8080);
 double timeout = config.get<double>("timeout");
 
 // Optional access
-if (auto path = config.try_get<std::string>("cache.path")) {
+if (const auto path = config.try_get<std::string>("cache.path")) {
     std::cout << *path << '\n';
 }
 
@@ -68,6 +82,10 @@ auto server = config.get<Server>("server");
 // server.host == "0.0.0.0", server.port == 8080 (C++ default preserved)
 ```
 
+`reflectable`, `field` and `has_fields` are declared at global scope, so they
+need no namespace qualifier. Field names must be string literals: they are held
+as `std::string_view`, so a temporary `std::string` would dangle.
+
 ### Nested reflectable types
 
 ```cpp
@@ -86,7 +104,34 @@ struct Application : reflectable<Application>
 };
 
 auto app = config.get<Application>("app");
+// app.server.port, app.cache.enabled
 ```
+
+A reflectable struct also works as an array element:
+
+```cpp
+auto accounts = config.get<std::vector<Account>>("accounts");
+```
+
+### Creating and saving a configuration
+
+The default constructor starts with an empty document, which is what you want
+when writing a file for the first time. `set()` accepts dotted keys and creates
+the intermediate objects it needs.
+
+```cpp
+configuration::configuration config;
+
+config.set("server.host", "0.0.0.0");
+config.set("server.port", 3000);
+config.set("cache.enabled", false);
+
+config.save_as("config.json"); // write somewhere else
+config.save();                 // write back to the loaded path
+```
+
+`save()` reuses the path the file was loaded from, so it needs the path
+constructor. Use `save_as()` on a default-constructed object.
 
 ## JSON format
 
@@ -118,20 +163,42 @@ cd cmake-build-debug && ctest --output-on-failure
 ### Sanitizers
 
 ```bash
-cmake -B cmake-build-debug -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTS=ON -DENABLE_SANITIZERS=ON
+cmake -B cmake-build-debug -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTS=ON \
+    -DENABLE_SANITIZERS=ON
 cmake --build cmake-build-debug
 ```
 
 ## API Reference
 
 | Method | Description |
-|---|---|
-| `get<T>(key, default_value)` | Returns value at key, or `default_value` if absent. |
-| `try_get<T>(key)` | Returns `std::optional<T>` — `nullopt` if key is absent. |
-| `has(key)` | Returns `true` if key exists (leaf or intermediate node). |
+| --- | --- |
+| `configuration()` | Empty document, no file touched yet. |
+| `configuration(path)` | Reads and parses `path` immediately. |
+| `get<T>(key, default_value)` | Value at `key`, or `default_value` if absent. |
+| `try_get<T>(key)` | `std::optional<T>` — `nullopt` if the key is absent. |
+| `has(key)` | `true` if `key` exists, as a leaf or an intermediate node. |
+| `set(key, value)` | Writes `value` at `key`, creating intermediate objects. |
+| `save()` | Writes the document to the path it was loaded from. |
+| `save_as(path)` | Writes the document to `path`, indented by 4 spaces. |
 
-All methods throw `std::runtime_error` if the key exists but cannot be converted to type `T`.
+Every lookup takes a dotted `key`; an empty key is treated as absent. Methods
+throw `std::runtime_error` when the file cannot be opened or parsed, when a key
+exists but cannot be converted to `T`, when a `set()` path segment is not an
+object, and field-level conversion failures name the offending field.
+
+For struct types, `T` must either inherit `reflectable<T>` or be one nlohmann
+knows how to convert — including containers of such types.
+
+## Learn How This Was Built
+
+If you want a step-by-step walkthrough of every design decision — CRTP
+reflection, dot-notation traversal, CMake integration, and testing — the full
+course is available on LeanPub:
+[How to Build a Typed JSON Configuration Library in Modern
+C++](https://leanpub.com/c/modern_cpp23_config_lib)
 
 ## License
 
 Copyright (C) 2026 Eduard Ghergu, PhD
+
+Licensed under the Apache License, Version 2.0.
