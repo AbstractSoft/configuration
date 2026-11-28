@@ -39,6 +39,17 @@ translation unit. It does **not** make this repository's own build faster —
 there is one consumer here — and the JSON templates are no longer instantiated
 into every binary that uses the library.
 
+The symbol tables agree. A consumer binary built against the module contains no
+nlohmann symbols and no undefined reference to one — `nm` reports 0 of each —
+while `libconfiguration.2.dylib` holds 1343 of them. What crosses the boundary
+are calls on the opaque handles: `json_writer::write`, `json_writer::member`,
+`json_view::as_int64`. The JSON code is compiled once, into the shared library.
+Check it yourself with:
+
+```bash
+nm -C out/Debug/configuration_consumer_smoke | grep -c nlohmann
+```
+
 Three more things fall out of the boundary: ODR violations surface at compile
 time rather than link time, macros from the JSON library cannot leak into a
 consumer, and a consumer that tries to name `nlohmann::json` without asking for
