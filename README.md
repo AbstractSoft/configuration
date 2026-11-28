@@ -27,21 +27,30 @@ JSON types therefore do not appear in the interface at all. Reads go through an
 opaque `json_view`, writes through an opaque `json_writer`, and `json.hpp` is
 compiled once, in one translation unit, inside the library.
 
-What that buys, measured on Apple silicon, clang 23.1.6, best of 5:
+What that buys, measured on Apple silicon, upstream LLVM 23.1.6, `-fsyntax-only`
+per translation unit, minimum of 7 warm runs on an idle machine. The saving
+depends on how much of the interface a file actually uses:
 
 | Consumer translation unit | Front-end time |
 | --- | --- |
-| v1.x: `#include <nlohmann/json.hpp>` | 452 ms |
-| v2.0: `import configuration;` | 27 ms |
+| 1.x, includes `<nlohmann/json.hpp>` | 446 ms |
+| 2.0, single interface unit, trivial `get`/`set` | 28 ms |
+| 2.0, single interface unit, binding a struct | 132 ms |
+| 2.0, partitioned interface, trivial `get`/`set` | 36 ms |
+| 2.0, partitioned interface, binding a struct | 184 ms |
 
-Per file that is 16x cheaper, and it is paid again by every additional
-translation unit. It does **not** make this repository's own build faster —
-there is one consumer here — and the JSON templates are no longer instantiated
-into every binary that uses the library.
+So a real consumer that binds its own types compiles about 2.4x faster than the
+header version, not the 16x a trivial file shows. Splitting the interface into
+partitions, one type per file, costs the consumer roughly 40% of that back,
+because importing loads six interface files instead of one.
+
+This does **not** make the repository's own build faster — there are two
+consumers here — and the JSON templates are no longer instantiated into every
+binary that uses the library.
 
 The symbol tables agree. A consumer binary built against the module contains no
 nlohmann symbols and no undefined reference to one — `nm` reports 0 of each —
-while `libconfiguration.2.dylib` holds 1343 of them. What crosses the boundary
+while `libconfiguration.2.dylib` holds 1466 of them. What crosses the boundary
 are calls on the opaque handles: `json_writer::write`, `json_writer::member`,
 `json_view::as_int64`. The JSON code is compiled once, into the shared library.
 Check it yourself with:

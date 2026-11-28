@@ -141,6 +141,13 @@ rebuild of all targets, best of 3, Apple silicon, clang 23.1.6, Ninja:
 Any partition change rebuilds the module BMI and every importer, so the split
 costs about half a second per interface edit and buys nothing in build time.
 
+It also costs the consumer. Parsing a translation unit that binds its own
+structs went from 132 ms with one interface file to 184 ms with six, and a
+trivial consumer from 28 ms to 36 ms, because importing loads six interface
+files instead of one. Both numbers were taken against the same compiler with
+`-fsyntax-only`, minimum of 7 warm runs, idle machine. If a future change needs
+the import cost back, merging the partitions is the lever.
+
 ## The firewall — keep it intact
 
 The interface must never name a nlohmann type. Reads go through
@@ -155,10 +162,11 @@ handles over the parsed tree.
 - Verified re-runnable probes: a TU doing `import configuration;` cannot name
   `nlohmann::json` (`use of undeclared identifier`), cannot call the private
   `json_view` constructor, and cannot reach `configuration::document`.
-- Measured payoff: a consumer translation unit costs 27 ms to parse when it
-  imports the module, against 452 ms when it includes `json.hpp`. This
-  repository's own build is not faster — there is one consumer — the saving is
-  per additional translation unit.
+- Measured payoff: a consumer translation unit that includes `json.hpp` takes
+  446 ms to parse; importing the module takes 28 ms for a trivial file and
+  132 ms when it binds its own structs. The saving scales with how little of
+  the interface the file uses, and this repository's own build is not faster,
+  because there are only two consumers here.
 
 ## Modules facts measured on this toolchain
 
