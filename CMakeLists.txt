@@ -186,6 +186,19 @@ if(BUILD_TESTS)
     set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(googletest)
 
+    # GoogleTest 1.14 trips clang 23's -Wcharacter-conversion inside its own
+    # header (gtest-printers.h:502 converts char8_t to char32_t), which shows up
+    # in the IDE log on every clean build. The diagnostic belongs to the
+    # dependency, so it is silenced there and only there: the library, the tests
+    # and the smoke target keep the full -Wall -Wextra -Wpedantic set.
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        foreach(_gtest_target IN ITEMS gtest gtest_main gmock gmock_main)
+            if(TARGET ${_gtest_target})
+                target_compile_options(${_gtest_target} PRIVATE -Wno-character-conversion)
+            endif()
+        endforeach()
+    endif()
+
     add_executable(configuration_tests
             tests/configuration_test.cpp
     )

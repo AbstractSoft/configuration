@@ -21,6 +21,11 @@ configuration, not an implementation detail.
   Homebrew LLVM before `project()` runs, so a plain CLion reload recovers on
   its own and prints which compiler it chose. Override with
   `-DCONFIGURATION_PREFER_LLVM=OFF`.
+- A compiler set explicitly on the command line, in a preset or already in a
+  cache is never replaced, so a non-Apple compiler that CMake picked on its own
+  (one that is not under `/usr/bin`, Xcode or the Command Line Tools) is not
+  switched either. The Apple-toolchain pattern lives in `_apple_pattern` in
+  `CMakeLists.txt` and is what to widen if a new Apple path appears.
 - GCC support is wired (`-fmodules-ts`) but unverified: no GCC on this machine.
 
 ## Build
@@ -137,6 +142,14 @@ chars for variables, parameters, loop counters, exceptions, bindings). Default
 checks are cleared — only listed rules apply.
 
 ## Gotchas
+
+- GoogleTest 1.14 trips clang 23's `-Wcharacter-conversion` inside
+  `gtest-printers.h`, and it shows up in the IDE log on every clean build. The
+  warning comes from compiling `gtest-all.cc` and `gmock-all.cc`, not from our
+  sources. `CMakeLists.txt` passes `-Wno-character-conversion` to the four
+  gtest/gmock targets and to nothing else — verified that our own targets still
+  report their warnings under the full `-Wall -Wextra -Wpedantic`. Do not widen
+  that suppression.
 
 - A `condition` with `hostSystemName` silently disables every preset that
   inherits it on this toolchain: CMake 4.3.1 and 4.5.1 list no preset for
