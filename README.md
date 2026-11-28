@@ -58,10 +58,12 @@ build, guarded by the `configuration_consumer_smoke` target.
 
 ## Requirements
 
-- LLVM/Clang 21 or newer. Verified on upstream LLVM 23.1.6 (Homebrew `llvm`).
-  **Apple clang is not supported**: it has no named-module support. On macOS
-  the build picks upstream LLVM by itself and prints which compiler it chose;
-  see Build and test below.
+- Upstream LLVM/Clang. Verified on 23.1.6 (Homebrew `llvm`); that is the only
+  version this build has been run with here, so treat anything older as
+  untested rather than supported.
+  **Apple clang does not work**: it has no named-module support. On macOS the
+  build picks upstream LLVM by itself and prints which compiler it chose; see
+  Build and test below.
 - CMake 3.30 or newer, with Ninja. Verified on CMake 4.5.1, CLion's bundled
   CMake 4.3.1, and Ninja 1.13.2.
 - A JSON library for the build of the library itself: nlohmann/json v3.11.3,
