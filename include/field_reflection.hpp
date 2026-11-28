@@ -86,8 +86,7 @@ struct reflectable
         {
             ([&]
             {
-                auto it = j.find(std::string{field.name});
-                if (it != j.end())
+                if (const auto it = j.find(std::string{field.name}); it != j.end())
                 {
                     try
                     {
