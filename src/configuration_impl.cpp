@@ -237,27 +237,29 @@ namespace configuration
                 return;
             }
 
-            throw error{"configuration: expected " + describe(expected)
-                + ", found " + describe(readonly(node_))};
+            throw error{
+                "configuration: expected " + describe(expected)
+                + ", found " + describe(readonly(node_))
+            };
         }
 
         // detail::json_writer
-        void json_writer::write(const bool value)
+        void json_writer::write(const bool value) const
         {
             *writable(node_) = value;
         }
 
-        void json_writer::write(const std::int64_t value)
+        void json_writer::write(const std::int64_t value) const
         {
             *writable(node_) = value;
         }
 
-        void json_writer::write(const double value)
+        void json_writer::write(const double value) const
         {
             *writable(node_) = value;
         }
 
-        void json_writer::write(const std::string_view value)
+        void json_writer::write(const std::string_view value) const
         {
             // Assign a std::string, do not brace-construct a json_t: json{a}
             // prefers the initializer_list constructor when a is convertible to
@@ -265,7 +267,7 @@ namespace configuration
             *writable(node_) = std::string{value};
         }
 
-        json_writer json_writer::member(const std::string_view name)
+        json_writer json_writer::member(const std::string_view name) const
         {
             json_t* node = writable(node_);
             if (!node->is_object())
@@ -281,7 +283,7 @@ namespace configuration
             return json_writer{&(*node)[key]};
         }
 
-        json_writer json_writer::element()
+        json_writer json_writer::element() const
         {
             json_t* node = writable(node_);
             if (!node->is_array())
@@ -293,7 +295,7 @@ namespace configuration
             return json_writer{&node->back()};
         }
 
-        void json_writer::as_array()
+        void json_writer::as_array() const
         {
             json_t* node = writable(node_);
             if (!node->is_array())
@@ -326,8 +328,10 @@ namespace configuration
             // caller catching runtime_error terminates instead of recovering.
             catch (json_t::exception const& failure)
             {
-                throw error{"Failed to parse configuration file '" + std::string{path} + "': "
-                    + failure.what()};
+                throw error{
+                    "Failed to parse configuration file '" + std::string{path} + "': "
+                    + failure.what()
+                };
             }
         }
     } // namespace
@@ -432,8 +436,10 @@ namespace configuration
 
             if (!current->is_object())
             {
-                throw error{"configuration: cannot set key '" + std::string{key} +
-                    "' — path segment '" + std::string{part} + "' is not an object"};
+                throw error{
+                    "configuration: cannot set key '" + std::string{key} +
+                    "' — path segment '" + std::string{part} + "' is not an object"
+                };
             }
 
             const auto name = std::string{part};
@@ -484,8 +490,10 @@ namespace configuration
         }
         catch (json_t::exception const& failure)
         {
-            throw error{"Failed to serialise configuration to '" + std::string{path} + "': "
-                + failure.what()};
+            throw error{
+                "Failed to serialise configuration to '" + std::string{path} + "': "
+                + failure.what()
+            };
         }
 
         std::ofstream file{std::string{path}};

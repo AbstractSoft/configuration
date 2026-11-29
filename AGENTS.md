@@ -212,6 +212,12 @@ handles over the parsed tree.
   in `configuration::detail`, and is not a supported user interface.
 - Member variables use `snake_case_` with a trailing underscore; template
   parameters and test fixture classes use `snake_case`.
+- `json_writer` is a non-owning handle, so its mutators are `const`: the handle
+  is not modified, the node it points at is, the same shallow const
+  `std::span::operator[]` uses. `find_for_write` is not const, so a `const
+  configuration` cannot obtain a writer. Do not "fix" either one in isolation;
+  the declarations and the definitions in `configuration_impl.cpp` have to
+  agree, or the build fails with `out-of-line definition ... does not match`.
 - One error type: `configuration::error`, deriving from `std::runtime_error` so
   existing handlers keep working.
 
@@ -225,11 +231,15 @@ checks are cleared — only listed rules apply.
 
 ## Gotchas
 
-- Each partition opens its own `export namespace configuration { ... }`, and
-  `:json` and `:bind` must also re-open `namespace detail` inside it. A
-  declaration that lands in `configuration` instead of `configuration::detail`
-  silently changes the interface, and the implementation unit then fails with
-  `out-of-line definition does not match any declaration`.
+- A partition that exports only `detail` names — `:json` and `:bind` — opens
+  `export namespace configuration::detail { ... }` directly. A partition that
+  exports public names as well — `:field` — opens `export namespace
+  configuration { ... }` and re-opens a plain `namespace detail` inside it,
+  because `export namespace` cannot nest. Either way a declaration that lands in
+  `configuration` instead of `configuration::detail` silently changes the
+  interface, and the implementation unit then fails with `out-of-line
+  definition does not match any declaration`. That failure is how this was
+  found, twice.
 
 - Catch `json_t::exception`, never `json_t::parse_error`, in `parse_into`. A
   number that overflows a double comes out as
