@@ -15,11 +15,11 @@
  * limitations under the License.
  */
 
+#include <gmock/gmock.h>
+#include <gtest/gtest.h>
 #include <atomic>
 #include <filesystem>
 #include <fstream>
-#include <gmock/gmock.h>
-#include <gtest/gtest.h>
 #include <iterator>
 #include <nlohmann/json.hpp>
 #include <string>
@@ -422,10 +422,13 @@ TEST_F(configuration_test, ReadingAScalarAsArrayThrows)
 
     // 1.x threw here; silently handing back an empty vector hides a malformed
     // file, which is exactly what this library is meant to report.
-    try {
+    try
+    {
         (void)config.get<std::vector<int>>("port");
         FAIL() << "expected configuration::error";
-    } catch (const configuration::error& failure) {
+    }
+    catch (const configuration::error& failure)
+    {
         const std::string message{failure.what()};
         EXPECT_THAT(message, ::testing::HasSubstr("expected an array"));
         EXPECT_THAT(message, ::testing::HasSubstr("found a number"));
@@ -443,10 +446,13 @@ TEST_F(configuration_test, DeeplyNestedDocumentIsRejectedNotFatal)
 
     configuration::configuration config{config_path.string()};
 
-    try {
+    try
+    {
         (void)config.get<tree_node>("root");
         FAIL() << "expected configuration::error";
-    } catch (const configuration::error& failure) {
+    }
+    catch (const configuration::error& failure)
+    {
         EXPECT_THAT(std::string{failure.what()}, ::testing::HasSubstr("deeper than the binding limit"));
     }
 }
@@ -587,12 +593,17 @@ TEST_F(configuration_test, NumberOverflowOnLoadThrowsConfigurationError)
 {
     std::ofstream{config_path} << "111111111111111111111111111111111111111111E11111111";
 
-    try {
+    try
+    {
         configuration::configuration config{config_path.string()};
         FAIL() << "expected configuration::error";
-    } catch (const configuration::error& failure) {
+    }
+    catch (const configuration::error& failure)
+    {
         EXPECT_THAT(std::string{failure.what()}, ::testing::HasSubstr("Failed to parse"));
-    } catch (const std::exception& failure) {
+    }
+    catch (const std::exception& failure)
+    {
         FAIL() << "a non-configuration exception escaped: " << failure.what();
     }
 }
@@ -612,12 +623,15 @@ TEST_F(configuration_test, InvalidUtf8OnSaveThrowsAndKeepsTheOldFile)
     std::ofstream{config_path} << original;
 
     int attempts = 0;
-    try {
+    try
+    {
         configuration::configuration config{config_path.string()};
         config.set("blob", std::string{"\xff\xfe", 2});
         config.save();
         FAIL() << "expected configuration::error";
-    } catch (const configuration::error& failure) {
+    }
+    catch (const configuration::error& failure)
+    {
         ++attempts;
         EXPECT_THAT(std::string{failure.what()}, ::testing::HasSubstr("Failed to serialise"));
     }
