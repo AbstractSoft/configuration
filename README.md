@@ -13,10 +13,12 @@ typed objects through compile-time reflection, partial JSON handling, error
 reporting, CMake integration and the test suite, all as a header-only library.
 v1.0.4 fixed where `save()` writes for a default-constructed object.
 
-**v2.0.0 is the modules migration, and it deliberately diverges from the
+**v2.0.0 was the modules migration, and it deliberately diverges from the
 course code.** It is no longer header-only, it links dynamically, and it hides
 the JSON library behind an opaque interface. Stay on the 1.x line for code that
-matches the book.
+matches the book. v2.0.1 changes no API: it turns the fuzz target into a CMake
+target and fixes the struct branch of that target, which had been feeding an
+empty object instead of the fuzz data.
 
 ## Why modules here
 

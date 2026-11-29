@@ -52,7 +52,7 @@ if(CONFIGURATION_PREFER_LLVM AND CMAKE_HOST_APPLE AND NOT CMAKE_CROSSCOMPILING)
     endforeach()
 endif()
 
-project(configuration VERSION 2.0.0 LANGUAGES CXX)
+project(configuration VERSION 2.0.1 LANGUAGES CXX)
 
 # If no upstream LLVM was found above, stop here with the fix spelled out
 # rather than letting the compiler fail later on a module syntax error.
