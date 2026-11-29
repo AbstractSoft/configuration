@@ -168,7 +168,9 @@ namespace configuration
                 return {};
             }
 
-            const auto member = node->find(std::string{name});
+            // The default object comparator is std::less<>, so a string_view
+            // key is looked up without building a temporary std::string.
+            const auto member = node->find(name);
             if (member == node->end())
             {
                 return {};
@@ -286,12 +288,11 @@ namespace configuration
                 *node = json_t::object();
             }
 
-            const auto key = std::string{name};
-            if (!node->contains(key))
+            if (!node->contains(name))
             {
-                (*node)[key] = json_t::object();
+                (*node)[name] = json_t::object();
             }
-            return json_writer{&(*node)[key]};
+            return json_writer{&(*node)[name]};
         }
 
         json_writer json_writer::element() const
@@ -319,6 +320,20 @@ namespace configuration
     // configuration
     namespace
     {
+        // A key is a dot-separated path. An empty segment is a typo, not a key:
+        // "a." used to read as "a" and write an empty member name.
+        void require_well_formed_key(const std::string_view key)
+        {
+            if (key.front() == '.' || key.back() == '.'
+                || key.find("..") != std::string_view::npos)
+            {
+                throw error{
+                    "configuration: key '" + std::string{key}
+                    + "' has an empty path segment"
+                };
+            }
+        }
+
         void parse_into(json_t& root, const std::string_view path)
         {
             std::ifstream file{std::string{path}};
@@ -402,6 +417,8 @@ namespace configuration
             return {};
         }
 
+        require_well_formed_key(key);
+
         const json_t* current = &document_->root;
         std::size_t pos = 0;
 
@@ -417,9 +434,7 @@ namespace configuration
                 return {};
             }
 
-            // nlohmann::json::find does not accept std::string_view, so the key
-            // segment becomes a std::string here.
-            const auto member = current->find(std::string{part});
+            const auto member = current->find(part);
             if (member == current->end())
             {
                 return {};
@@ -444,6 +459,8 @@ namespace configuration
             throw error{"configuration: cannot set a value under an empty key"};
         }
 
+        require_well_formed_key(key);
+
         json_t* current = &document_->root;
         std::size_t pos = 0;
 
@@ -462,14 +479,13 @@ namespace configuration
                 };
             }
 
-            const auto name = std::string{part};
-            if (!current->contains(name))
+            if (!current->contains(part))
             {
                 // A placeholder node; store() replaces it with the real value.
-                (*current)[name] = json_t::object();
+                (*current)[part] = json_t::object();
             }
 
-            json_t* next = &(*current)[name];
+            json_t* next = &(*current)[part];
             if (dot == std::string_view::npos)
             {
                 return detail::json_writer{next};

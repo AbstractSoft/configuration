@@ -54,14 +54,53 @@ export namespace configuration::detail
         std::string_view{value};
     };
 
+    // char and its wide relatives are integral, so without this they would be
+    // stored as their numeric code point: set("k", 'c') wrote 97. A character
+    // is not a number here; std::string is the text type.
+    template <typename T>
+    concept character = std::same_as<std::remove_cvref_t<T>, char>
+        || std::same_as<std::remove_cvref_t<T>, wchar_t>
+        || std::same_as<std::remove_cvref_t<T>, char8_t>
+        || std::same_as<std::remove_cvref_t<T>, char16_t>
+        || std::same_as<std::remove_cvref_t<T>, char32_t>;
+
     template <typename T>
     concept vector_like = is_vector<std::remove_cvref_t<T>>::value;
 
-    // The types get<T>() and set() accept: bool, integers, floating point
-    // numbers, std::string and anything writable as a string, std::vector of
-    // any of these, and any type that satisfies has_fields.
+    // What get<T>() and try_get<T>() can produce: bool, integers, floating
+    // point numbers, std::string, a vector of those, or a type with fields().
+    // Text that is only writable, such as std::string_view, is deliberately
+    // absent: there is no string inside the document for a view to point at.
     template <typename T>
-    concept bindable = scalar<T> || text_like<T> || vector_like<T> || has_fields<T>;
+    struct is_readable
+        : std::bool_constant<!character<T> && (scalar<T> || has_fields<T>)>
+    {
+    };
+
+    template <typename element_t, typename allocator_t>
+    struct is_readable<std::vector<element_t, allocator_t>> : is_readable<element_t>
+    {
+    };
+
+    template <typename T>
+    concept readable = is_readable<std::remove_cvref_t<T>>::value;
+
+    // What set() accepts: everything readable, plus the string-like types that
+    // can be copied into the document, and a vector of those. A vector of
+    // std::string_view stores fine, because each element is copied.
+    template <typename T>
+    struct is_storable
+        : std::bool_constant<!character<T> && (scalar<T> || text_like<T> || has_fields<T>)>
+    {
+    };
+
+    template <typename element_t, typename allocator_t>
+    struct is_storable<std::vector<element_t, allocator_t>> : is_storable<element_t>
+    {
+    };
+
+    template <typename T>
+    concept storable = is_storable<std::remove_cvref_t<T>>::value;
 
     // A JSON document nested deeper than this is rejected rather than
     // bound. bind() and store() recurse once per hop, and an object inside an
@@ -152,6 +191,9 @@ export namespace configuration::detail
     {
         using value_t = std::remove_cvref_t<T>;
 
+        static_assert(!character<value_t>,
+                      "configuration: character types are not numbers; use std::string");
+
         if (depth > max_bind_depth)
         {
             throw error{
@@ -225,6 +267,9 @@ export namespace configuration::detail
     {
         using value_t = std::remove_cvref_t<T>;
 
+        static_assert(!character<value_t>,
+                      "configuration: character types are not numbers; use std::string");
+
         if (depth > max_bind_depth)
         {
             throw error{
@@ -268,10 +313,10 @@ export namespace configuration::detail
 
             for (const auto& element : value)
             {
-                // A proxy reference (std::vector<bool>) is not bindable, so
+                // A proxy reference (std::vector<bool>) is not storable, so
                 // it is materialised into its value_type first. Everything
                 // else is passed on by reference, without a copy.
-                if constexpr (bindable<std::remove_cvref_t<decltype(element)>>)
+                if constexpr (storable<std::remove_cvref_t<decltype(element)>>)
                 {
                     store(target.element(), element, depth + 1);
                 }

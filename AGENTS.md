@@ -6,7 +6,7 @@ interface. CMake plus Ninja, CLion workflow.
 
 ## Version
 
-v2.0.2 — the modules migration, plus the review fixes. It is not header-only
+v2.0.3 — the modules migration, plus the review fixes. It is not header-only
 and it diverges from the LeanPub course code on purpose. The 1.x line (tag
 v1.0.4) is the release that matches the book; do not backport module changes
 into it.
@@ -65,7 +65,7 @@ cmake --build --preset debug
 ctest --preset debug
 ```
 
-57 GoogleTest cases cover primitives, number widening, nested keys, typed
+58 GoogleTest cases cover primitives, number widening, nested keys, typed
 objects, partial JSON, arrays including `std::vector<bool>`, error messages,
 nesting depth, integer range limits, copy and move semantics including the
 moved-from state, the write APIs and saving. CTest case
@@ -329,8 +329,29 @@ checks are cleared — only listed rules apply.
   directory and restores it; keep new tests on absolute paths.
 - `std::filesystem::unique_path()` is not implemented in Apple libc++ — the
   fixture uses a `std::atomic<int>` counter for directory uniqueness.
-- `nlohmann::json::find()` does not accept `std::string_view` — construct a
-  `std::string` for the lookup.
+- nlohmann's default object comparator is `std::less<>`, so `find`, `contains`
+  and `operator[]` take a `std::string_view` key directly. Constructing a
+  `std::string` for every path segment only allocates; the traversal passes the
+  view through.
+- Character types are rejected on purpose. `char` is integral, so without the
+  `detail::character` guard `set("k", 'c')` stored 97. `readable` and `storable`
+  both exclude `char`, `wchar_t`, `char8_t`, `char16_t` and `char32_t`, and
+  `bind` and `store` carry a static_assert for a character member inside a bound
+  struct.
+- Every dot-separated key segment must be non-empty. `"a."`, `".a"` and
+  `"a..b"` throw `configuration::error`; before that check `find("a.")` returned
+  the node for `"a"` and `set("a.", v)` wrote a member named `""`. An empty key
+  is still absent on read, as documented, and rejected on write.
+- `get` takes its default by `const T&`, so an existing value does not copy it.
+  A default argument of `{}` binds a temporary to the reference, which is why
+  `get<int>("k")` still works.
+- A `configuration` is not synchronized. One object touched by two threads, even
+  a read next to a write, is a data race; distinct objects share nothing. The
+  class comment and the README both state it.
+- `set()` gives the basic exception guarantee: a throw may leave the document
+  partially updated, because staging the value would copy the document per
+  write. The class comment says so and points at copy-and-assign for atomic
+  groups.
 - Use unified brace initialization `{}` — avoid parentheses `()`.
 - SSH pushes from this machine fail with `Permission denied (publickey)`. Push
   over HTTPS: `git -c credential.helper='!gh auth git-credential' push

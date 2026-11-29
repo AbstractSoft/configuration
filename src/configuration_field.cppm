@@ -60,7 +60,9 @@ export namespace configuration
         };
 
         // True when T::fields() exists and every element of the tuple it returns
-        // is a field.
+        // is a field. A fields() that exists but does not return a tuple reads
+        // as "not bindable" rather than failing inside std::tuple_size, so a
+        // typo in a struct surfaces as a missing binding, not a library error.
         template <typename T>
         consteval bool fields_are_well_formed()
         {
@@ -68,13 +70,17 @@ export namespace configuration
             {
                 return false;
             }
+            else if constexpr (!requires { std::tuple_size<decltype(T::fields())>::value; })
+            {
+                return false;
+            }
             else
             {
+                using fields_tuple = std::remove_cvref_t<decltype(T::fields())>;
                 return []<std::size_t... Is>(std::index_sequence<Is...>)
                 {
-                    using fields_tuple = decltype(T::fields());
                     return (is_field<std::tuple_element_t<Is, fields_tuple>>::value && ...);
-                }(std::make_index_sequence<std::tuple_size_v<decltype(T::fields())>>{});
+                }(std::make_index_sequence<std::tuple_size_v<fields_tuple>>{});
             }
         }
 

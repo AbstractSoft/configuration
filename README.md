@@ -21,7 +21,9 @@ target and fixes the struct branch of that target, which had been feeding an
 empty object instead of the fuzz data. v2.0.2 fixes two crash paths and three
 silent integer conversions found in review: copying a moved-from object, a
 `double` outside the `int64_t` range, narrowing on read, an unsigned value above
-`INT64_MAX` on write, and an uncapped recursion in `store()`.
+`INT64_MAX` on write, and an uncapped recursion in `store()`. v2.0.3 tightens
+the contract: malformed keys throw, character types are rejected, `get` takes
+its default by reference, and reading and writing have separate concepts.
 
 ## Why modules here
 
@@ -144,10 +146,13 @@ config.save_as("staging.json"); // anywhere else
 ```
 
 Supported element types for `get<T>()`, `try_get<T>()` and `set()`: `bool`,
-integers, floating point numbers, `std::string` and anything writable as a
-string, `std::vector` of those, and any type with `fields()`. The constraint is
-a concept on the public entry points, so an unsupported type is reported at the
-call site.
+integers, floating point numbers, `std::string`, `std::vector` of those, and any
+type with `fields()`. `set()` additionally accepts `std::string_view`,
+`const char*` and string literals, because they are copied into the document;
+they cannot be read back, since the document owns no string for a view to point
+at. Character types are rejected on both sides: `set("k", 'c')` would otherwise
+store 97. The constraint is a concept on the public entry points, so an
+unsupported type is reported at the call site.
 
 ### Errors
 
@@ -162,6 +167,17 @@ key 'server.port': configuration: expected a number, found a string
 key 'ports': element 1: configuration: expected a number, found a string
 key 'app': field 'server': field 'port': configuration: ...
 ```
+
+Allocation failure is the one exception to that rule: `std::bad_alloc` escapes,
+as it does from any standard container.
+
+A `configuration` is not synchronized. Concurrent access to one object, even a
+read next to a write, is a data race and needs external locking. Distinct
+objects share nothing and can be used from different threads.
+
+`set()` provides the basic exception guarantee: when it throws, the document may
+be partially updated. To make a group of writes atomic, apply them to a copy and
+assign it back.
 
 ## Integrate it
 
@@ -200,7 +216,7 @@ That is why CLion reloads cleanly without a toolchain setting. Pass
 `-DCONFIGURATION_PREFER_LLVM=OFF` to opt out, though this library cannot build
 with Apple clang.
 
-57 unit tests cover primitives, number widening, nested keys, typed objects,
+58 unit tests cover primitives, number widening, nested keys, typed objects,
 partial JSON, arrays including `std::vector<bool>`, error messages, nesting
 depth, integer range limits, copy and move semantics including the moved-from
 state, the write APIs and saving. `ctest` also runs
@@ -236,22 +252,23 @@ ctest case; `AGENTS.md` has the command.
 | --- | --- |
 | `configuration()` | Empty document; reads nothing, saves to `./config.json`. |
 | `configuration(path)` | Reads and parses `path` immediately. |
-| `get<T>(key, default_value)` | Value at `key`, or `default_value` if absent. |
+| `get<T>(key, default_value)` | Value at `key`, else default. Bad keys throw. |
 | `try_get<T>(key)` | `std::optional<T>` — `nullopt` if the key is absent. |
-| `has(key)` | `true` if `key` exists, as a leaf or an intermediate node. |
-| `set(key, value)` | Writes `value` at `key`, creating intermediate objects. |
+| `has(key)` | `true` if `key` exists as a leaf or node; bad keys throw. |
+| `set(key, value)` | Writes `value` at `key`. Basic exception guarantee. |
 | `save()` | Writes to the loaded path, falling back to `./config.json`. |
 | `save_as(path)` | Writes to `path`, indented by 4 spaces. |
 | `field` | A name and a pointer-to-member, one entry of `fields()`. |
 | `has_fields` | Concept: `T::fields()` returns a tuple of `field`. |
-| `error` | The only exception type this library throws. |
+| `error` | Only exception for bad input or I/O; `std::bad_alloc` escapes. |
 | `default_config_path` | `"./config.json"`. |
 
-Keys are dot-separated; an empty key is never present, and `set("", value)`
-throws. A document nested deeper than 128 binding hops — about 64 levels of
-alternating objects and arrays — is rejected with `configuration::error`;
-before that limit existed, such a file overflowed the stack and killed the
-process.
+Keys are dot-separated; a segment may not be empty, so `"a."`, `".a"` and
+`"a..b"` throw instead of reading as `"a"`. An empty key is never present on
+read, and `set("", value)` throws. A document nested deeper than 128 binding
+hops — about 64 levels of alternating objects and arrays — is rejected with
+`configuration::error`; before that limit existed, such a file overflowed the
+stack and killed the process.
 
 ## Migrating from 1.x
 

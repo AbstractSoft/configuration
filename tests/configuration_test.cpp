@@ -24,6 +24,7 @@
 #include <iterator>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -116,6 +117,34 @@ struct tree_node
     }
 };
 
+// fields() that exists but does not return a tuple is not a binding: it has to
+// read as "not bindable", not fail inside std::tuple_size.
+struct malformed_fields
+{
+    int value = 0;
+
+    [[maybe_unused]] static int fields()
+    {
+        return 42;
+    }
+};
+
+// The read and write surfaces differ on purpose: a string_view can be stored
+// but not read, because the document owns no string for a view to point at.
+// Character types are rejected on both sides: 'c' is not the number 99.
+static_assert(configuration::detail::readable<std::string>);
+static_assert(!configuration::detail::readable<std::string_view>);
+static_assert(!configuration::detail::readable<const char*>);
+static_assert(!configuration::detail::readable<char>);
+static_assert(configuration::detail::readable<std::vector<bool>>);
+static_assert(!configuration::detail::readable<std::vector<std::string_view>>);
+static_assert(configuration::detail::storable<std::string_view>);
+static_assert(configuration::detail::storable<const char*>);
+static_assert(configuration::detail::storable<std::vector<std::string_view>>);
+static_assert(!configuration::detail::storable<char>);
+static_assert(!configuration::detail::storable<std::vector<char>>);
+static_assert(!configuration::has_fields<malformed_fields>);
+
 // {"root": {"value":1,"children":[{"value":1,"children":[ ...] }]}} nested the
 // given number of levels deep.
 [[nodiscard]] std::string deep_document(const int depth)
@@ -155,10 +184,10 @@ protected:
         }
     }
 
-    void write_json(nlohmann::json const& j) const
+    void write_json(nlohmann::json const& json_document) const
     {
         std::ofstream file{config_path};
-        file << j.dump(4);
+        file << json_document.dump(4);
     }
 
     nlohmann::json read_saved(const fs::path& path) const
@@ -215,11 +244,11 @@ TEST_F(configuration_test, GetWithDefault)
 
 TEST_F(configuration_test, GetNestedKeys)
 {
-    nlohmann::json j;
-    j["cache"]["enabled"] = false;
-    j["cache"]["ttl"] = 300;
-    j["server"]["port"] = 9090;
-    write_json(j);
+    nlohmann::json json_document;
+    json_document["cache"]["enabled"] = false;
+    json_document["cache"]["ttl"] = 300;
+    json_document["server"]["port"] = 9090;
+    write_json(json_document);
 
     configuration::configuration config{config_path.string()};
 
@@ -230,10 +259,10 @@ TEST_F(configuration_test, GetNestedKeys)
 
 TEST_F(configuration_test, GetDeepNestedKeys)
 {
-    nlohmann::json j;
-    j["a"]["b"]["c"]["d"] = 42;
-    j["a"]["b"]["c"]["e"] = "deep";
-    write_json(j);
+    nlohmann::json json_document;
+    json_document["a"]["b"]["c"]["d"] = 42;
+    json_document["a"]["b"]["c"]["e"] = "deep";
+    write_json(json_document);
 
     const configuration::configuration config{config_path.string()};
 
@@ -244,10 +273,10 @@ TEST_F(configuration_test, GetDeepNestedKeys)
 
 TEST_F(configuration_test, HasMethod)
 {
-    nlohmann::json j;
-    j["enabled"] = true;
-    j["cache"]["enabled"] = false;
-    write_json(j);
+    nlohmann::json json_document;
+    json_document["enabled"] = true;
+    json_document["cache"]["enabled"] = false;
+    write_json(json_document);
 
     configuration::configuration config{config_path.string()};
 
@@ -270,10 +299,10 @@ TEST_F(configuration_test, WrongTypeThrows)
 
 TEST_F(configuration_test, ReadingAStringAsNumberNamesTheKey)
 {
-    nlohmann::json j;
-    j["port"] = "not_a_number";
-    j["server"]["port"] = "not_a_number";
-    write_json(j);
+    nlohmann::json json_document;
+    json_document["port"] = "not_a_number";
+    json_document["server"]["port"] = "not_a_number";
+    write_json(json_document);
 
     configuration::configuration config{config_path.string()};
 
@@ -305,9 +334,9 @@ TEST_F(configuration_test, ReadingAStringAsNumberNamesTheKey)
 // Typed objects
 TEST_F(configuration_test, GetTypedObject)
 {
-    nlohmann::json j;
-    j["cache"] = {{"enabled", false}, {"path", "/tmp/cache.db"}, {"default_ttl_seconds", 600}};
-    write_json(j);
+    nlohmann::json json_document;
+    json_document["cache"] = {{"enabled", false}, {"path", "/tmp/cache.db"}, {"default_ttl_seconds", 600}};
+    write_json(json_document);
 
     configuration::configuration config{config_path.string()};
     const auto cache = config.get<Cache>("cache");
@@ -320,9 +349,9 @@ TEST_F(configuration_test, GetTypedObject)
 // Absent fields keep their C++ default values instead of throwing.
 TEST_F(configuration_test, GetTypedObjectPartialJson)
 {
-    nlohmann::json j;
-    j["cache"] = {{"enabled", false}}; // path and default_ttl_seconds absent
-    write_json(j);
+    nlohmann::json json_document;
+    json_document["cache"] = {{"enabled", false}}; // path and default_ttl_seconds absent
+    write_json(json_document);
 
     configuration::configuration config{config_path.string()};
     const auto cache = config.get<Cache>("cache");
@@ -346,12 +375,12 @@ TEST_F(configuration_test, GetTypedObjectWithDefault)
 
 TEST_F(configuration_test, GetNestedReflectableTypes)
 {
-    nlohmann::json j;
-    j["app"]["server"]["host"] = "0.0.0.0";
-    j["app"]["server"]["port"] = 3000;
-    j["app"]["cache"]["enabled"] = false;
-    j["app"]["cache"]["path"] = "/var/cache/app";
-    write_json(j);
+    nlohmann::json json_document;
+    json_document["app"]["server"]["host"] = "0.0.0.0";
+    json_document["app"]["server"]["port"] = 3000;
+    json_document["app"]["cache"]["enabled"] = false;
+    json_document["app"]["cache"]["path"] = "/var/cache/app";
+    write_json(json_document);
 
     configuration::configuration config{config_path.string()};
     const auto app = config.get<Application>("app");
@@ -365,8 +394,8 @@ TEST_F(configuration_test, GetNestedReflectableTypes)
 
 TEST_F(configuration_test, GetTypedArray)
 {
-    nlohmann::json j;
-    j["accounts"] = {
+    nlohmann::json json_document;
+    json_document["accounts"] = {
         {
             {"name", "gmail.com"}, {"imap_server", "imap.gmail.com"}, {"port", 993},
             {"username", "professional@gmail.com"}, {"password", "pw1"}, {"save_folder", "work"}
@@ -376,7 +405,7 @@ TEST_F(configuration_test, GetTypedArray)
             {"username", "personal@gmail.com"}, {"password", "pw2"}, {"save_folder", "home"}
         }
     };
-    write_json(j);
+    write_json(json_document);
 
     const configuration::configuration config{config_path.string()};
     const auto accounts = config.get<std::vector<Account>>("accounts");
@@ -391,9 +420,9 @@ TEST_F(configuration_test, GetTypedArray)
 
 TEST_F(configuration_test, GetIntArray)
 {
-    nlohmann::json j;
-    j["ports"] = {8080, 3000, 9090};
-    write_json(j);
+    nlohmann::json json_document;
+    json_document["ports"] = {8080, 3000, 9090};
+    write_json(json_document);
 
     configuration::configuration config{config_path.string()};
     const auto ports = config.get<std::vector<int>>("ports");
@@ -492,9 +521,9 @@ TEST_F(configuration_test, ReadingAScalarAsTypedObjectThrows)
 
 TEST_F(configuration_test, ReadingWronglyShapedArrayElementsThrows)
 {
-    nlohmann::json j;
-    j["servers"] = {1, 2};
-    write_json(j);
+    nlohmann::json json_document;
+    json_document["servers"] = {1, 2};
+    write_json(json_document);
 
     configuration::configuration config{config_path.string()};
 
@@ -513,9 +542,9 @@ TEST_F(configuration_test, ReadingWronglyShapedArrayElementsThrows)
 
 TEST_F(configuration_test, NestedFieldErrorNamesThePath)
 {
-    nlohmann::json j;
-    j["app"]["server"]["port"] = "not_a_number";
-    write_json(j);
+    nlohmann::json json_document;
+    json_document["app"]["server"]["port"] = "not_a_number";
+    write_json(json_document);
 
     configuration::configuration config{config_path.string()};
 
@@ -534,9 +563,9 @@ TEST_F(configuration_test, NestedFieldErrorNamesThePath)
 
 TEST_F(configuration_test, ArrayElementErrorNamesTheIndex)
 {
-    nlohmann::json j;
-    j["ports"] = {8080, "not_a_number"};
-    write_json(j);
+    nlohmann::json json_document;
+    json_document["ports"] = {8080, "not_a_number"};
+    write_json(json_document);
 
     configuration::configuration config{config_path.string()};
 
@@ -565,9 +594,9 @@ TEST_F(configuration_test, TryGetReturnsNulloptForMissingKey)
 
 TEST_F(configuration_test, TryGetOnTypedObject)
 {
-    nlohmann::json j;
-    j["cache"] = {{"enabled", false}};
-    write_json(j);
+    nlohmann::json json_document;
+    json_document["cache"] = {{"enabled", false}};
+    write_json(json_document);
 
     configuration::configuration config{config_path.string()};
 
@@ -1004,4 +1033,30 @@ TEST_F(configuration_test, CopyingAMovedFromObjectYieldsAnEmptyOne)
     assigned = source;
     EXPECT_FALSE(assigned.has("port"));
     EXPECT_THROW(assigned.set("port", 1), configuration::error);
+}
+
+// A key is a dot-separated path. An empty segment used to be dropped on read
+// ("a." read as "a") and created an empty member name on write.
+TEST_F(configuration_test, KeysWithAnEmptySegmentAreRejected)
+{
+    configuration::configuration config;
+    config.set("a.b", 1);
+
+    EXPECT_THROW((void)config.has("a."), configuration::error);
+    EXPECT_THROW((void)config.has(".a"), configuration::error);
+    EXPECT_THROW((void)config.has("a..b"), configuration::error);
+    EXPECT_THROW((void)config.get<int>("a."), configuration::error);
+    EXPECT_THROW((void)config.try_get<int>("a..b"), configuration::error);
+    EXPECT_THROW(config.set("a.", 2), configuration::error);
+    EXPECT_THROW(config.set(".a", 2), configuration::error);
+    EXPECT_THROW(config.set("a..b", 2), configuration::error);
+
+    // The rejected writes left the document alone.
+    EXPECT_EQ(config.get<int>("a.b"), 1);
+
+    // The empty key stays absent on read and is rejected on write, which is the
+    // contract has() has always documented.
+    EXPECT_FALSE(config.has(""));
+    EXPECT_EQ(config.get<int>("", 7), 7);
+    EXPECT_THROW(config.set("", 1), configuration::error);
 }
