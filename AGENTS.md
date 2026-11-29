@@ -65,9 +65,10 @@ cmake --build --preset debug
 ctest --preset debug
 ```
 
-53 GoogleTest cases cover primitives, number widening, nested keys, typed
+57 GoogleTest cases cover primitives, number widening, nested keys, typed
 objects, partial JSON, arrays including `std::vector<bool>`, error messages,
-nesting depth, copy and move semantics, the write APIs and saving. CTest case
+nesting depth, integer range limits, copy and move semantics including the
+moved-from state, the write APIs and saving. CTest case
 `encapsulation` runs `tests/consumer_smoke.cpp`. Run with
 `--gtest_shuffle --gtest_repeat=3` to confirm order independence.
 
@@ -254,11 +255,25 @@ checks are cleared — only listed rules apply.
   guards the order.
 - The contract is that `configuration::error` is the only type that escapes.
   The fuzz target catches nothing else on purpose, so any other exception is a
-  crash it reports.
-- `detail::bind()` recurses once per object or array hop. It is capped by
-  `detail::max_bind_depth`, because an uncapped 12 000-level document overflowed
-  the 8 MB stack and killed the process with SIGSEGV. Do not raise the limit
-  without thinking about the caller's stack, and do not remove the check.
+  crash it reports. That holds for malformed input, not for allocation failure:
+  a `std::bad_alloc` still escapes, as it does from any standard container.
+- `detail::bind()` and `detail::store()` both recurse once per object or array
+  hop. Both are capped by `detail::max_bind_depth`, because an uncapped
+  12 000-level document overflowed the 8 MB stack and killed the process with
+  SIGSEGV, and a 100 000-level object built in memory did the same through
+  `store()` before that side was capped too. Do not raise the limit without
+  thinking about the caller's stack, and do not remove either check.
+- Integer conversions are range-checked in both directions. Reading checks
+  `detail::fits_integer` before narrowing, because 3000000000 into a `short`
+  used to land on 24064 silently. `json_view::as_int64()` range-checks a float
+  before casting, because converting a `double` outside the `int64_t` range is
+  undefined behaviour and `1e300` is valid JSON. Writing rejects an unsigned
+  value above `INT64_MAX` instead of storing it as a negative number. The
+  float-to-int truncation (`2.75` reads as `2`) is deliberate and tested.
+- Copying a moved-from `configuration` yields another empty one. It used to
+  dereference the null `document_` handle and crash; the copy constructor and
+  copy assignment both test the handle first. Any new special member has to do
+  the same, because move leaves the source holding no document at all.
 
 - GoogleTest 1.14 trips clang 23's `-Wcharacter-conversion` inside
   `gtest-printers.h`, and it shows up in the IDE log on every clean build. The

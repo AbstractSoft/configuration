@@ -197,9 +197,10 @@ That is why CLion reloads cleanly without a toolchain setting. Pass
 `-DCONFIGURATION_PREFER_LLVM=OFF` to opt out, though this library cannot build
 with Apple clang.
 
-53 unit tests cover primitives, number widening, nested keys, typed objects,
+57 unit tests cover primitives, number widening, nested keys, typed objects,
 partial JSON, arrays including `std::vector<bool>`, error messages, nesting
-depth, copy and move semantics, the write APIs and saving. `ctest` also runs
+depth, integer range limits, copy and move semantics including the moved-from
+state, the write APIs and saving. `ctest` also runs
 the `encapsulation` test, which is the consumer smoke target described above.
 
 Add `-DENABLE_SANITIZERS=ON` to a Debug configure for AddressSanitizer and

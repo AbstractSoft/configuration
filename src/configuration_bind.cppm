@@ -24,6 +24,7 @@ module;
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -63,12 +64,32 @@ export namespace configuration::detail
     concept bindable = scalar<T> || text_like<T> || vector_like<T> || has_fields<T>;
 
     // A JSON document nested deeper than this is rejected rather than
-    // bound. bind() recurses once per hop, and an object inside an array is
-    // two hops, so 128 allows roughly 64 levels of alternating shape.
+    // bound. bind() and store() recurse once per hop, and an object inside an
+    // array is two hops, so 128 allows roughly 64 levels of alternating shape.
     // Without a limit, 12 000 levels overflowed the 8 MB default stack and
     // killed the process with SIGSEGV. Real configuration files nest a
     // handful of levels.
     inline constexpr std::size_t max_bind_depth = 128;
+
+    // True when value fits the integer type T. The unsigned branch compares
+    // through std::uint64_t on purpose: casting T's maximum to std::int64_t is
+    // wrong for std::uint64_t, whose maximum does not fit. Without this check a
+    // 3000000000 read into a short landed on 24064 with no diagnostic.
+    template <std::integral T>
+    [[nodiscard]] constexpr bool fits_integer(const std::int64_t value) noexcept
+    {
+        if constexpr (std::is_signed_v<T>)
+        {
+            return value >= static_cast<std::int64_t>(std::numeric_limits<T>::min())
+                && value <= static_cast<std::int64_t>(std::numeric_limits<T>::max());
+        }
+        else
+        {
+            return value >= 0
+                && static_cast<std::uint64_t>(value)
+                    <= static_cast<std::uint64_t>(std::numeric_limits<T>::max());
+        }
+    }
 
     // Reads node into target, throwing error on the first member that cannot
     // be converted. The message names the failing member, and nested types
@@ -82,9 +103,11 @@ export namespace configuration::detail
     template <typename T>
     void bind(T& target, json_view node, std::size_t depth = 0);
 
-    // Writes value into target, the mirror image of bind().
+    // Writes value into target, the mirror image of bind(). depth is threaded
+    // through the recursion and capped for the same reason: a self-referential
+    // type built in memory can nest further than the stack allows.
     template <typename T>
-    void store(json_writer target, const T& value);
+    void store(json_writer target, const T& value, std::size_t depth = 0);
 
     template <typename T, typename member_t>
     void bind_member(T& target, json_view node, const member_t& member, const std::size_t depth)
@@ -119,9 +142,9 @@ export namespace configuration::detail
     }
 
     template <typename T, typename member_t>
-    void store_member(json_writer target, const T& value, const member_t& member)
+    void store_member(json_writer target, const T& value, const member_t& member, const std::size_t depth)
     {
-        store(target.member(member.name), value.*(member.ptr));
+        store(target.member(member.name), value.*(member.ptr), depth + 1);
     }
 
     template <typename T>
@@ -147,7 +170,15 @@ export namespace configuration::detail
         }
         else if constexpr (std::integral<value_t>)
         {
-            target = static_cast<value_t>(node.as_int64());
+            const auto value = node.as_int64();
+            if (!fits_integer<value_t>(value))
+            {
+                throw error{
+                    "configuration: " + std::to_string(value)
+                    + " does not fit the target integer type"
+                };
+            }
+            target = static_cast<value_t>(value);
         }
         else if constexpr (std::floating_point<value_t>)
         {
@@ -190,9 +221,17 @@ export namespace configuration::detail
     }
 
     template <typename T>
-    void store(json_writer target, const T& value)
+    void store(json_writer target, const T& value, const std::size_t depth)
     {
         using value_t = std::remove_cvref_t<T>;
+
+        if (depth > max_bind_depth)
+        {
+            throw error{
+                "configuration: value nests deeper than the storage limit of "
+                + std::to_string(max_bind_depth) + " hops"
+            };
+        }
 
         if constexpr (std::same_as<value_t, bool>)
         {
@@ -200,6 +239,19 @@ export namespace configuration::detail
         }
         else if constexpr (std::integral<value_t>)
         {
+            // A JSON integer is signed 64-bit, so an unsigned value above
+            // std::int64_t's maximum would wrap to a negative number in the
+            // file. It is reported instead of silently changing sign.
+            if constexpr (std::is_unsigned_v<value_t>)
+            {
+                if (value > static_cast<value_t>(std::numeric_limits<std::int64_t>::max()))
+                {
+                    throw error{
+                        "configuration: " + std::to_string(value)
+                        + " does not fit a signed 64-bit JSON integer"
+                    };
+                }
+            }
             target.write(static_cast<std::int64_t>(value));
         }
         else if constexpr (std::floating_point<value_t>)
@@ -221,19 +273,19 @@ export namespace configuration::detail
                 // else is passed on by reference, without a copy.
                 if constexpr (bindable<std::remove_cvref_t<decltype(element)>>)
                 {
-                    store(target.element(), element);
+                    store(target.element(), element, depth + 1);
                 }
                 else
                 {
-                    store(target.element(), typename value_t::value_type{element});
+                    store(target.element(), typename value_t::value_type{element}, depth + 1);
                 }
             }
         }
         else if constexpr (has_fields<value_t>)
         {
-            std::apply([&target, &value](const auto&... member)
+            std::apply([&target, &value, &depth](const auto&... member)
             {
-                (store_member(target, value, member), ...);
+                (store_member(target, value, member, depth), ...);
             }, value_t::fields());
         }
         else

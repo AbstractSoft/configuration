@@ -49,6 +49,8 @@ export namespace configuration
 
         ~configuration();
 
+        // Copying a moved-from object yields another empty one: the source
+        // holds no document, and the copy must not dereference that.
         configuration(const configuration& other);
         configuration(configuration&& source) noexcept;
         configuration& operator=(const configuration& other);

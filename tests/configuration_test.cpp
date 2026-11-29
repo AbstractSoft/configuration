@@ -18,12 +18,14 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 import configuration;
@@ -934,4 +936,72 @@ TEST_F(configuration_test, ReloadSeesWhatSaveWrote)
     const configuration::configuration reloaded{config_path.string()};
     EXPECT_EQ(reloaded.get<int>("server.port"), 3000);
     EXPECT_EQ(reloaded.get<Server>("server").port, 3000);
+}
+
+// A number that does not fit the target integer used to be truncated in
+// silence: 3000000000 read as a short landed on 24064, and a float beyond the
+// int64 range reached a cast whose behaviour is undefined.
+TEST_F(configuration_test, NumberOutsideTheTargetIntegerRangeThrows)
+{
+    write_json({{"big", 3000000000LL}, {"huge", 1e300}, {"negative", -5}});
+
+    const configuration::configuration config{config_path.string()};
+
+    EXPECT_EQ(config.get<std::int64_t>("big"), 3000000000LL);
+    EXPECT_THROW((void)config.get<std::int32_t>("big"), configuration::error);
+    EXPECT_THROW((void)config.get<std::int16_t>("big"), configuration::error);
+    EXPECT_THROW((void)config.get<std::uint8_t>("big"), configuration::error);
+    EXPECT_THROW((void)config.get<std::uint64_t>("negative"), configuration::error);
+    EXPECT_THROW((void)config.get<std::int64_t>("huge"), configuration::error);
+
+    // The boundary itself still converts.
+    EXPECT_EQ(config.get<std::uint64_t>("big"), 3000000000ULL);
+}
+
+// An unsigned value above std::int64_t's maximum used to be written as a
+// negative number, because a JSON integer is signed 64-bit.
+TEST_F(configuration_test, StoringAnUnsignedValueBeyondTheJsonIntegerRangeThrows)
+{
+    configuration::configuration config;
+
+    config.set("fits", std::uint64_t{9223372036854775807ULL});
+    EXPECT_EQ(config.get<std::int64_t>("fits"), 9223372036854775807LL);
+
+    EXPECT_THROW(config.set("too_big", std::uint64_t{18446744073709551615ULL}),
+                 configuration::error);
+}
+
+// bind() has been depth-capped since a 12 000-level file killed the process.
+// store() recurses through the same self-referential shapes and was not, so a
+// deep object built in memory overflowed the stack instead of throwing.
+TEST_F(configuration_test, StoringADeeplyNestedObjectIsRejectedNotFatal)
+{
+    tree_node root;
+    tree_node* cursor = &root;
+    for (int level = 0; level < 200; ++level)
+    {
+        cursor->children.resize(1);
+        cursor = &cursor->children[0];
+    }
+
+    configuration::configuration config;
+    EXPECT_THROW(config.set("root", root), configuration::error);
+}
+
+// Copying a moved-from object used to dereference its null document handle.
+TEST_F(configuration_test, CopyingAMovedFromObjectYieldsAnEmptyOne)
+{
+    configuration::configuration source;
+    source.set("port", 8080);
+
+    const configuration::configuration moved{std::move(source)};
+
+    configuration::configuration copied{source};
+    EXPECT_FALSE(copied.has("port"));
+    EXPECT_EQ(copied.get<int>("port", -1), -1);
+
+    configuration::configuration assigned;
+    assigned = source;
+    EXPECT_FALSE(assigned.has("port"));
+    EXPECT_THROW(assigned.set("port", 1), configuration::error);
 }

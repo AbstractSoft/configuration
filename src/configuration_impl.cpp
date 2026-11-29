@@ -205,7 +205,18 @@ namespace configuration
             }
             if (node != nullptr && node->is_number_float())
             {
-                return static_cast<std::int64_t>(node->get<double>());
+                const double value = node->get<double>();
+
+                // Converting a floating point value that does not fit the target
+                // integer type is undefined behaviour, and 1e300 is a perfectly
+                // legal JSON number. 2^63 is exactly representable as a double
+                // and is the first value that does not fit, so the upper bound is
+                // exclusive; the comparison also rejects NaN, which fits nothing.
+                if (!(value >= -9223372036854775808.0 && value < 9223372036854775808.0))
+                {
+                    throw error{"configuration: number does not fit a 64-bit integer"};
+                }
+                return static_cast<std::int64_t>(value);
             }
             throw error{"configuration: expected a number, found " + describe(node)};
         }
@@ -351,9 +362,14 @@ namespace configuration
     configuration::~configuration() = default;
 
     configuration::configuration(const configuration& other)
-        : document_{std::make_unique<document>(*other.document_)},
-          config_path_{other.config_path_}
+        : config_path_{other.config_path_}
     {
+        // A moved-from source holds no document. Copying it must not dereference
+        // that null handle, so the copy is empty in the same way.
+        if (other.document_ != nullptr)
+        {
+            document_ = std::make_unique<document>(*other.document_);
+        }
     }
 
     configuration::configuration(configuration&& source) noexcept = default;
@@ -364,7 +380,11 @@ namespace configuration
         {
             // Copy into a fresh handle first. If the allocation throws, this
             // object is left untouched instead of half-updated.
-            auto copy = std::make_unique<document>(*other.document_);
+            std::unique_ptr<document> copy;
+            if (other.document_ != nullptr)
+            {
+                copy = std::make_unique<document>(*other.document_);
+            }
             document_ = std::move(copy);
             config_path_ = other.config_path_;
         }
