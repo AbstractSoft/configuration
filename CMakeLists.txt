@@ -247,4 +247,41 @@ if(BUILD_TESTS)
     endif()
 
     add_test(NAME encapsulation COMMAND configuration_consumer_smoke)
+
+    # The fuzz target. EXCLUDE_FROM_ALL, so it is never built by
+    # `cmake --build --preset debug`, never runs under ctest, and the matrix
+    # stays two presets and 54 tests. It is a target rather than a hand-written
+    # clang command line because a hand-written one is invisible to
+    # compile_commands.json, so clang-tidy never reads it and it can rot
+    # unnoticed. Build it on demand:
+    #
+    #   cmake --build build/debug --target fuzz_configuration
+    #
+    # libFuzzer ships with clang only, so the target does not exist under GCC.
+    # Build it in a sanitizer directory (-DENABLE_SANITIZERS=ON) to instrument
+    # the library as well: the harness alone leaves the parser, which lives in
+    # the shared library, unsanitized.
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        add_executable(fuzz_configuration EXCLUDE_FROM_ALL
+                tests/fuzz_configuration.cpp
+        )
+        target_link_libraries(fuzz_configuration PRIVATE configuration)
+        add_dependencies(fuzz_configuration create_output_dir)
+
+        # -O1 overrides the -O0 of a Debug build on purpose: a fuzzer spends its
+        # time in the code it is feeding, and -O0 costs roughly an order of
+        # magnitude of executions per second.
+        target_compile_options(fuzz_configuration PRIVATE
+                -O1
+                -g
+                -fsanitize=fuzzer,address,undefined
+                -fno-omit-frame-pointer
+                -fno-sanitize-recover=all
+                -Wall -Wextra -Wpedantic
+        )
+        target_link_options(fuzz_configuration PRIVATE
+                -fsanitize=fuzzer,address,undefined
+                -fno-omit-frame-pointer
+        )
+    endif()
 endif()

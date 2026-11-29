@@ -203,8 +203,9 @@ the `encapsulation` test, which is the consumer smoke target described above.
 Add `-DENABLE_SANITIZERS=ON` to a Debug configure for AddressSanitizer and
 UndefinedBehaviorSanitizer. The build passes `-fno-sanitize-recover=all`, so
 undefined behaviour aborts the run instead of printing a line and carrying on.
-There is also a fuzz target over the parser and the key traversal, kept out of
-the CMake model; `AGENTS.md` has the command.
+There is also a fuzz target over the parser, the key traversal and the writer.
+It is an `EXCLUDE_FROM_ALL` target, so it never builds by default and is not a
+ctest case; `AGENTS.md` has the command.
 
 ## JSON format
 

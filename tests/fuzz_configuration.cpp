@@ -17,16 +17,16 @@
 
 // Fuzz target for the two surfaces that eat untrusted input: the JSON parser
 // behind configuration(path), and the dot-separated key traversal in get(),
-// has() and set(). Not part of the CMake build on purpose, so the test matrix
-// stays two presets; build and run it with:
+// has() and set(). It is an EXCLUDE_FROM_ALL target, so it is never part of the
+// default build and never a ctest case, but it is in compile_commands.json and
+// therefore visible to clang-tidy. Build and run it with:
 //
-//   clang++ -std=c++23 -g -O1 -fsanitize=fuzzer,address,undefined \
-//       -fno-omit-frame-pointer -fno-sanitize-recover=all \
-//       $(cat build/debug/CMakeFiles/configuration_consumer_smoke.dir/tests/consumer_smoke.cpp.o.modmap) \
-//       -I build/debug/_deps/nlohmann_json-src/include \
-//       tests/fuzz_configuration.cpp -L out/Debug -lconfiguration \
-//       -o /tmp/fuzz_configuration
-//   DYLD_LIBRARY_PATH=out/Debug /tmp/fuzz_configuration -max_total_time=60
+//   cmake --build build/debug --target fuzz_configuration
+//   DYLD_LIBRARY_PATH=out/Debug out/Debug/fuzz_configuration -max_total_time=60
+//
+// Configure a build directory with -DENABLE_SANITIZERS=ON to instrument the
+// library as well; the harness alone leaves the parser, which lives in the
+// shared library, unsanitized.
 
 import configuration;
 
@@ -129,7 +129,10 @@ namespace
             if (size > 3) { config.set(key, std::string{key}); }
             if (size > 4) { config.set(key, std::vector<int>{}); }
             if (size > 5) { config.set(key, std::vector<std::string>{std::string{key}, {}}); }
-            if (size > 6) { config.set(key, endpoint{{std::string{key}, 1, {}, {}}}); }
+            // One brace, not two: endpoint{{...}} is a single initializer
+            // clause, and clang accepts it as a value-initialized object, so
+            // every member stayed empty and this line fed nothing.
+            if (size > 6) { config.set(key, endpoint{std::string{key}, 1, {}, {}}); }
 
             // Raw bytes as a string member: dump() rejects anything that is not
             // valid UTF-8, and that rejection has to arrive as error rather than

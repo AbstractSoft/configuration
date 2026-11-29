@@ -72,21 +72,32 @@ nesting depth, copy and move semantics, the write APIs and saving. CTest case
 
 ## Fuzzing
 
-`tests/fuzz_configuration.cpp` is deliberately not a CMake target, so the
-matrix stays two presets. It feeds the parser and the key traversal, and it
-also round-trips through `set` and `save_as`. Build and run it from
-`build/debug`, because the module response file holds relative paths:
+`tests/fuzz_configuration.cpp` is a CMake target, but an `EXCLUDE_FROM_ALL`
+one: it is never built by the presets and never runs under `ctest`, so the
+matrix stays two presets and 54 tests. It feeds the parser and the key
+traversal, and it also round-trips through `set` and `save_as`.
 
 ```bash
-cd build/debug
-MODMAP=$(ls CMakeFiles/configuration_consumer_smoke.dir/tests/*.modmap)
-clang++ -std=c++23 -g -O1 -fsanitize=fuzzer,address,undefined \
-    -fno-omit-frame-pointer -fno-sanitize-recover=all \
-    "@$MODMAP" \
-    -I _deps/nlohmann_json-src/include ../../tests/fuzz_configuration.cpp \
-    -L ../../out/Debug -lconfiguration -o /tmp/fuzz_configuration
-cd ../..
-DYLD_LIBRARY_PATH=out/Debug /tmp/fuzz_configuration -max_total_time=60
+cmake --build build/debug --target fuzz_configuration
+DYLD_LIBRARY_PATH=out/Debug out/Debug/fuzz_configuration -max_total_time=60
+```
+
+It is a target rather than a hand-written clang command line because the
+hand-written one was invisible to `compile_commands.json`, which kept clang-tidy
+from reading it. That gap was not theoretical: the first time the file entered a
+compile database, clang-tidy reported `endpoint{{...}}` in `fuzz_writer`, a
+double brace that clang accepts as a value-initialized object, so the struct
+branch had been feeding an empty `endpoint` since it was written.
+
+Sanitizers on the library need a sanitizer build directory, since the parser
+lives in the shared library and an unsanitized dylib hides it from ASan. That
+configure also writes to `out/Debug`, so rebuild the plain Debug tree afterwards:
+
+```bash
+cmake --preset debug -DENABLE_SANITIZERS=ON -B build/asan
+cmake --build build/asan --target fuzz_configuration
+DYLD_LIBRARY_PATH=out/Debug out/Debug/fuzz_configuration -max_total_time=60
+cmake --build --preset debug
 ```
 
 The library must only ever throw `configuration::error` on bad input: any other
@@ -114,7 +125,8 @@ exception, and any sanitizer report, is a bug in the binding or the traversal.
 
 - `tests/configuration_test.cpp` — unit tests (synthetic JSON, temp files)
 - `tests/consumer_smoke.cpp` — the firewall guard, see below
-- `tests/fuzz_configuration.cpp` — fuzz target, not in the build, see Fuzzing
+- `tests/fuzz_configuration.cpp` — fuzz target, an opt-in `EXCLUDE_FROM_ALL`
+  target, see Fuzzing
 - `CMakeLists.txt` — CMake 3.30+, FetchContent for nlohmann/json v3.11.3
   (private) + GoogleTest v1.14.0 (tests only)
 - `.clang-tidy` — minimal check set, defaults cleared
