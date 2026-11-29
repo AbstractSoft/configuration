@@ -18,7 +18,10 @@ course code.** It is no longer header-only, it links dynamically, and it hides
 the JSON library behind an opaque interface. Stay on the 1.x line for code that
 matches the book. v2.0.1 changes no API: it turns the fuzz target into a CMake
 target and fixes the struct branch of that target, which had been feeding an
-empty object instead of the fuzz data.
+empty object instead of the fuzz data. v2.0.2 fixes two crash paths and three
+silent integer conversions found in review: copying a moved-from object, a
+`double` outside the `int64_t` range, narrowing on read, an unsigned value above
+`INT64_MAX` on write, and an uncapped recursion in `store()`.
 
 ## Why modules here
 
