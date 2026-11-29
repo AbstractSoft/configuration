@@ -16,9 +16,7 @@ v1.0.4 fixed where `save()` writes for a default-constructed object.
 **v2.0.0 was the modules migration, and it deliberately diverges from the
 course code.** It is no longer header-only, it links dynamically, and it hides
 the JSON library behind an opaque interface. Stay on the 1.x line for code that
-matches the book. v2.0.1 changes no API: it turns the fuzz target into a CMake
-target and fixes the struct branch of that target, which had been feeding an
-empty object instead of the fuzz data. v2.0.2 fixes two crash paths and three
+matches the book. v2.0.1 changes no API. v2.0.2 fixes two crash paths and three
 silent integer conversions found in review: copying a moved-from object, a
 `double` outside the `int64_t` range, narrowing on read, an unsigned value above
 `INT64_MAX` on write, and an uncapped recursion in `store()`. v2.0.3 tightens
@@ -219,15 +217,12 @@ with Apple clang.
 58 unit tests cover primitives, number widening, nested keys, typed objects,
 partial JSON, arrays including `std::vector<bool>`, error messages, nesting
 depth, integer range limits, copy and move semantics including the moved-from
-state, the write APIs and saving. `ctest` also runs
-the `encapsulation` test, which is the consumer smoke target described above.
+state, the write APIs and saving. `ctest` also runs the `encapsulation` test,
+which is the consumer smoke target described above.
 
 Add `-DENABLE_SANITIZERS=ON` to a Debug configure for AddressSanitizer and
 UndefinedBehaviorSanitizer. The build passes `-fno-sanitize-recover=all`, so
 undefined behaviour aborts the run instead of printing a line and carrying on.
-There is also a fuzz target over the parser, the key traversal and the writer.
-It is an `EXCLUDE_FROM_ALL` target, so it never builds by default and is not a
-ctest case; `AGENTS.md` has the command.
 
 ## JSON format
 

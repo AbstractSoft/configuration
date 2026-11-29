@@ -44,55 +44,76 @@ namespace
         }
     };
 
-    [[nodiscard]] int fail(const char* what)
+    // Plain C stdio, on purpose. This runs on the failure path, sometimes while
+    // an exception is already being handled, and the formatting and allocation
+    // std::println needs can throw — a throw from a handler is std::terminate,
+    // which would hide the very failure this target reports.
+    [[nodiscard]] int fail(std::string_view what)
     {
-        std::printf("FAIL: %s\n", what);
+        std::fputs("FAIL: ", stderr);
+        std::fwrite(what.data(), 1, what.size(), stderr);
+        std::fputc('\n', stderr);
         return 1;
+    }
+
+    // The checks themselves. Any exception escaping here is a library fault
+    // this target exists to surface, so main turns it into a reported failure
+    // rather than letting it leave main.
+    [[nodiscard]] int verify()
+    {
+        configuration::configuration config;
+
+        config.set("api.host", "0.0.0.0");
+        config.set("api.port", 3000);
+        config.set("ports", std::vector<int>{8080, 9090});
+        config.set("flags", std::vector<bool>{true, false});
+        config.set("primary", endpoint{"10.0.0.1", 80});
+
+        if (config.get<std::string>("api.host") != "0.0.0.0") { return fail("string read"); }
+        if (config.get<int>("api.port") != 3000) { return fail("integer read"); }
+        if (!config.has("api")) { return fail("has() on an intermediate node"); }
+        if (config.has("nope")) { return fail("has() on an absent key"); }
+
+        const auto primary = config.get<endpoint>("primary");
+        if (primary.host != "10.0.0.1" || primary.port != 80) { return fail("typed read"); }
+
+        const auto ports = config.get<std::vector<int>>("ports");
+        if (ports.size() != 2 || ports[1] != 9090) { return fail("array read"); }
+
+        // std::vector<bool> is the proxy-reference case the binding has to sidestep.
+        const auto flags = config.get<std::vector<bool>>("flags");
+        if (flags.size() != 2 || !flags[0] || flags[1]) { return fail("bool array read"); }
+
+        const auto port = config.try_get<int>("api.port");
+        if (!port || *port != 3000) { return fail("try_get() read"); }
+        if (config.try_get<int>("api.missing").has_value()) { return fail("try_get() on absent key"); }
+
+        // A consumer catches the library's own error type without naming anything
+        // from the JSON implementation.
+        try {
+            (void)config.get<int>("api.host");
+            return fail("reading a string as an integer should throw");
+        } catch (const configuration::error& rejection) {
+            if (!std::string_view{rejection.what()}.contains("number")) {
+                return fail("error message does not name the expected type");
+            }
+        }
+
+        if (configuration::default_config_path != "./config.json") { return fail("default path"); }
+
+        std::puts("consumer smoke ok");
+        return 0;
     }
 } // namespace
 
 int main()
 {
-    configuration::configuration config;
-
-    config.set("api.host", "0.0.0.0");
-    config.set("api.port", 3000);
-    config.set("ports", std::vector<int>{8080, 9090});
-    config.set("flags", std::vector<bool>{true, false});
-    config.set("primary", endpoint{"10.0.0.1", 80});
-
-    if (config.get<std::string>("api.host") != "0.0.0.0") { return fail("string read"); }
-    if (config.get<int>("api.port") != 3000) { return fail("integer read"); }
-    if (!config.has("api")) { return fail("has() on an intermediate node"); }
-    if (config.has("nope")) { return fail("has() on an absent key"); }
-
-    const auto primary = config.get<endpoint>("primary");
-    if (primary.host != "10.0.0.1" || primary.port != 80) { return fail("typed read"); }
-
-    const auto ports = config.get<std::vector<int>>("ports");
-    if (ports.size() != 2 || ports[1] != 9090) { return fail("array read"); }
-
-    // std::vector<bool> is the proxy-reference case the binding has to sidestep.
-    const auto flags = config.get<std::vector<bool>>("flags");
-    if (flags.size() != 2 || !flags[0] || flags[1]) { return fail("bool array read"); }
-
-    const auto port = config.try_get<int>("api.port");
-    if (!port || *port != 3000) { return fail("try_get() read"); }
-    if (config.try_get<int>("api.missing").has_value()) { return fail("try_get() on absent key"); }
-
-    // A consumer catches the library's own error type without naming anything
-    // from the JSON implementation.
-    try {
-        (void)config.get<int>("api.host");
-        return fail("reading a string as an integer should throw");
-    } catch (const configuration::error& rejection) {
-        if (std::string_view{rejection.what()}.find("number") == std::string_view::npos) {
-            return fail("error message does not name the expected type");
-        }
+    try
+    {
+        return verify();
     }
-
-    if (configuration::default_config_path != "./config.json") { return fail("default path"); }
-
-    std::puts("consumer smoke ok");
-    return 0;
+    catch (const std::exception& failure)
+    {
+        return fail(failure.what());
+    }
 }

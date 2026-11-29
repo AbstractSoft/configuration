@@ -1,10 +1,23 @@
 ---
 Checks: >
   -,
+  bugprone-branch-clone,
+  bugprone-exception-escape,
+  bugprone-unchecked-optional-access,
+  bugprone-use-after-move,
   cppcoreguidelines-init-variables,
+  cppcoreguidelines-pro-type-vararg,
   llvm-include-order,
+  modernize-type-traits,
+  modernize-use-nodiscard,
+  performance-faster-string-find,
   readability-braces-around-statements,
-  readability-identifier-length
+  readability-container-contains,
+  readability-convert-member-functions-to-static,
+  readability-identifier-length,
+  readability-make-member-function-const,
+  readability-redundant-typename,
+  readability-simplify-boolean-expr
 
 CheckOptions:
   - key: readability-identifier-length.MinimumVariableNameLength

@@ -159,7 +159,7 @@ static_assert(!configuration::has_fields<malformed_fields>);
     {
         text += "]}";
     }
-    text += "}";
+    text += '}';
     return text;
 }
 
@@ -190,7 +190,7 @@ protected:
         file << json_document.dump(4);
     }
 
-    nlohmann::json read_saved(const fs::path& path) const
+    [[nodiscard]] static nlohmann::json read_saved(const fs::path& path)
     {
         std::ifstream file{path};
         return nlohmann::json::parse(file);
@@ -587,9 +587,16 @@ TEST_F(configuration_test, TryGetReturnsNulloptForMissingKey)
     configuration::configuration config{config_path.string()};
 
     EXPECT_FALSE(config.try_get<int>("missing"));
-    EXPECT_EQ(config.try_get<int>("port").value(), 8080);
+
+    const auto port = config.try_get<int>("port");
+    ASSERT_TRUE(port.has_value());
+    EXPECT_EQ(*port, 8080);
+
     EXPECT_FALSE(config.try_get<std::string>("nonexistent"));
-    EXPECT_EQ(config.try_get<std::string>("path").value(), "/tmp/test");
+
+    const auto path = config.try_get<std::string>("path");
+    ASSERT_TRUE(path.has_value());
+    EXPECT_EQ(*path, "/tmp/test");
 }
 
 TEST_F(configuration_test, TryGetOnTypedObject)
@@ -615,8 +622,8 @@ TEST_F(configuration_test, TryGetThrowsOnConversionError)
 }
 
 // File handling
-// The fuzzer's reproducer: a file whose entire content is a number that
-// overflows a double. nlohmann reports this as
+// A file whose entire content is a number that overflows a double. nlohmann
+// reports this as
 // json.exception.out_of_range.406, which derives from std::exception and NOT
 // from std::runtime_error, so catching only parse_error let it escape the
 // library and terminate the process. 1.x had the same hole.
@@ -759,8 +766,9 @@ TEST_F(configuration_test, MovedFromObjectReportsAbsentKeys)
     EXPECT_EQ(destination.get<int>("port"), 8080);
 
     // ...and the husk reports every key as absent instead of dereferencing a
-    // null handle, while anything that would write says so clearly.
-    EXPECT_FALSE(moved_from.has("port"));
+    // null handle, while anything that would write says so clearly. Reading a
+    // moved-from object is the point of this test, not an oversight.
+    EXPECT_FALSE(moved_from.has("port"));  // NOLINT(bugprone-use-after-move)
     EXPECT_EQ(moved_from.get<int>("port", -1), -1);
     EXPECT_THROW(moved_from.set("port", 1), std::runtime_error);
     EXPECT_THROW(moved_from.save(), std::runtime_error);
@@ -1025,7 +1033,9 @@ TEST_F(configuration_test, CopyingAMovedFromObjectYieldsAnEmptyOne)
 
     const configuration::configuration moved{std::move(source)};
 
-    configuration::configuration copied{source};
+    // Copying the moved-from source is the behaviour under test, so the use
+    // after the move above is deliberate.
+    configuration::configuration copied{source};  // NOLINT(bugprone-use-after-move)
     EXPECT_FALSE(copied.has("port"));
     EXPECT_EQ(copied.get<int>("port", -1), -1);
 

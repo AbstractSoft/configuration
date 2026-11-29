@@ -72,39 +72,6 @@ moved-from state, the write APIs and saving. CTest case
 `encapsulation` runs `tests/consumer_smoke.cpp`. Run with
 `--gtest_shuffle --gtest_repeat=3` to confirm order independence.
 
-## Fuzzing
-
-`tests/fuzz_configuration.cpp` is a CMake target, but an `EXCLUDE_FROM_ALL`
-one: it is never built by the presets and never runs under `ctest`, so the
-matrix stays two presets and 54 tests. It feeds the parser and the key
-traversal, and it also round-trips through `set` and `save_as`.
-
-```bash
-cmake --build build/debug --target fuzz_configuration
-DYLD_LIBRARY_PATH=out/Debug out/Debug/fuzz_configuration -max_total_time=60
-```
-
-It is a target rather than a hand-written clang command line because the
-hand-written one was invisible to `compile_commands.json`, which kept clang-tidy
-from reading it. That gap was not theoretical: the first time the file entered a
-compile database, clang-tidy reported `endpoint{{...}}` in `fuzz_writer`, a
-double brace that clang accepts as a value-initialized object, so the struct
-branch had been feeding an empty `endpoint` since it was written.
-
-Sanitizers on the library need a sanitizer build directory, since the parser
-lives in the shared library and an unsanitized dylib hides it from ASan. That
-configure also writes to `out/Debug`, so rebuild the plain Debug tree afterwards:
-
-```bash
-cmake --preset debug -DENABLE_SANITIZERS=ON -B build/asan
-cmake --build build/asan --target fuzz_configuration
-DYLD_LIBRARY_PATH=out/Debug out/Debug/fuzz_configuration -max_total_time=60
-cmake --build --preset debug
-```
-
-The library must only ever throw `configuration::error` on bad input: any other
-exception, and any sanitizer report, is a bug in the binding or the traversal.
-
 ## Structure
 
 - `src/configuration.cppm` — primary module interface unit. It contains no
@@ -127,11 +94,9 @@ exception, and any sanitizer report, is a bug in the binding or the traversal.
 
 - `tests/configuration_test.cpp` — unit tests (synthetic JSON, temp files)
 - `tests/consumer_smoke.cpp` — the firewall guard, see below
-- `tests/fuzz_configuration.cpp` — fuzz target, an opt-in `EXCLUDE_FROM_ALL`
-  target, see Fuzzing
 - `CMakeLists.txt` — CMake 3.30+, FetchContent for nlohmann/json v3.11.3
   (private) + GoogleTest v1.14.0 (tests only)
-- `.clang-tidy` — minimal check set, defaults cleared
+- `.clang-tidy` — curated check set, defaults cleared, see Clang-tidy
 - `CMakePresets.json` — `debug` and `release`, and matching build and test
   presets. Keep it to those two.
 
@@ -189,6 +154,19 @@ handles over the parsed tree.
 - `import std;`: fails with `module 'std' not found`. libc++ ships a module map
   but no prebuilt std module, so standard headers come from the global module
   fragment instead.
+- `import <cstdint>;`, or any standard header as a header unit: fails with
+  `cannot be imported because it is not known to be a header unit`. A header
+  unit needs a BMI of its own plus a matching
+  `-fmodule-file='<cstdint>=…'` on the library and on every consumer, which
+  CMake's `CXX_MODULES` file set does not manage for standard headers. The same
+  failure was recorded earlier for `import <nlohmann/json.hpp>;`.
+- A GMF include is not a delivery mechanism, so every partition includes what it
+  names. A consumer TU that writes `import configuration;` with no includes of
+  its own cannot name `std::int64_t`: `declaration here is not visible`.
+- Removing one GMF include usually still compiles, because libc++ headers chain
+  to each other: `:json` builds without `<cstdint>`, and still without
+  `<cstdint>` and `<string>` together, and only fails once `<string_view>` goes
+  too. That is libc++ internals, not a promise — the direct includes stay.
 - `export { #include <nlohmann/json.hpp> }` in the purview: fails with
   `declaration of 'timespec' in the global module follows declaration in
   module ...`.
@@ -224,11 +202,32 @@ handles over the parsed tree.
 
 ## Clang-tidy
 
-`.clang-tidy` filters headers to `src/`. Checks:
-`cppcoreguidelines-init-variables`, `llvm-include-order`,
-`readability-braces-around-statements`, `readability-identifier-length` (min 2
-chars for variables, parameters, loop counters, exceptions, bindings). Default
-checks are cleared — only listed rules apply.
+`.clang-tidy` filters headers to `src/` and clears the default checks, so only
+the listed rules apply: `bugprone-branch-clone`, `bugprone-exception-escape`,
+`bugprone-unchecked-optional-access`, `bugprone-use-after-move`,
+`cppcoreguidelines-init-variables`, `cppcoreguidelines-pro-type-vararg`,
+`llvm-include-order`, `modernize-type-traits`, `modernize-use-nodiscard`,
+`performance-faster-string-find`, `readability-braces-around-statements`,
+`readability-container-contains`, `readability-convert-member-functions-to-static`,
+`readability-identifier-length` (min 2 chars for variables, parameters, loop
+counters, exceptions, bindings), `readability-make-member-function-const`,
+`readability-redundant-typename`, `readability-simplify-boolean-expr`. Every
+unit is clean under it, including `tests/`.
+
+Three rules are deliberately not enabled, because the code is right and the
+check is not: `cppcoreguidelines-non-private-member-variables-in-classes`
+(a GoogleTest fixture keeps its members `protected`), `misc-include-cleaner`
+(it asks for a header that another module partition is supposed to provide), and
+`modernize-use-std-print` (the smoke target's reporting path must not throw; see
+`fail()`). Two findings carry a `NOLINT` with the reason in the comment above:
+`find_for_write` stays non-const on purpose, and the `int64_t` range guard in
+`as_int64()` has to keep its negated form or NaN gets through.
+
+Run it from the repository root with `-p build/debug`. If it reports something
+impossible — a name that exists reported as missing, an initialized variable
+reported as uninitialized — rebuild first and run again. Stale module PCMs in the
+build tree or in the IDE's clangd cache produce exactly that, and the second run
+after a rebuild is clean. Do not write down a "tool bug" before checking this.
 
 ## Gotchas
 
@@ -246,7 +245,8 @@ checks are cleared — only listed rules apply.
   number that overflows a double comes out as
   `json.exception.out_of_range.406`, which derives from `std::exception` and not
   from `std::runtime_error`, so the narrow catch let it escape and called
-  `std::terminate`. The fuzzer found this; 1.x had the same hole.
+  `std::terminate`. The test `NumberOverflowOnLoadThrowsConfigurationError`
+  guards it; 1.x had the same hole.
 - `save_as()` must serialise into a `std::string` before opening the file.
   Opening truncates, and `dump()` throws
   `json.exception.type_error.316` on a string member holding bytes that are not
@@ -254,9 +254,8 @@ checks are cleared — only listed rules apply.
   leave an empty one. The test `InvalidUtf8OnSaveThrowsAndKeepsTheOldFile`
   guards the order.
 - The contract is that `configuration::error` is the only type that escapes.
-  The fuzz target catches nothing else on purpose, so any other exception is a
-  crash it reports. That holds for malformed input, not for allocation failure:
-  a `std::bad_alloc` still escapes, as it does from any standard container.
+  That holds for malformed input, not for allocation failure: a `std::bad_alloc`
+  still escapes, as it does from any standard container.
 - `detail::bind()` and `detail::store()` both recurse once per object or array
   hop. Both are capped by `detail::max_bind_depth`, because an uncapped
   12 000-level document overflowed the 8 MB stack and killed the process with

@@ -213,7 +213,10 @@ namespace configuration
                 // integer type is undefined behaviour, and 1e300 is a perfectly
                 // legal JSON number. 2^63 is exactly representable as a double
                 // and is the first value that does not fit, so the upper bound is
-                // exclusive; the comparison also rejects NaN, which fits nothing.
+                // exclusive. The negated form is deliberate: DeMorgan's
+                // equivalent, value < min || value >= max, is false for NaN and
+                // would let it through to the cast.
+                // NOLINTNEXTLINE(readability-simplify-boolean-expr)
                 if (!(value >= -9223372036854775808.0 && value < 9223372036854775808.0))
                 {
                     throw error{"configuration: number does not fit a 64-bit integer"};
@@ -324,8 +327,7 @@ namespace configuration
         // "a." used to read as "a" and write an empty member name.
         void require_well_formed_key(const std::string_view key)
         {
-            if (key.front() == '.' || key.back() == '.'
-                || key.find("..") != std::string_view::npos)
+            if (key.front() == '.' || key.back() == '.' || key.contains(".."))
             {
                 throw error{
                     "configuration: key '" + std::string{key}
@@ -447,6 +449,11 @@ namespace configuration
         return detail::json_view{current};
     }
 
+    // Deliberately non-const. This hands back a handle that writes into the
+    // document, so a const configuration must not be able to obtain one. The
+    // suggestion is shallow constness: the member pointer is unchanged while
+    // the node it points at is not.
+    // NOLINTNEXTLINE(readability-make-member-function-const)
     detail::json_writer configuration::find_for_write(const std::string_view key)
     {
         if (document_ == nullptr)

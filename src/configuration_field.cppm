@@ -59,6 +59,21 @@ export namespace configuration
         {
         };
 
+        // True when std::tuple_size is complete for T. Spelled as a
+        // default-constructed object on purpose: std::tuple_size_v is satisfied
+        // even for a non-tuple, because only the declaration of the variable
+        // template gets instantiated, and the hard error this test exists to
+        // avoid would come back at the point of use.
+        template <typename T>
+        concept tuple_like = requires { std::tuple_size<T>{}; };
+
+        // True when T::fields() exists and returns a tuple-like type. Both
+        // halves live in one constraint so that a type without fields() fails
+        // substitution here instead of instantiating decltype(T::fields()).
+        template <typename T>
+        concept fields_return_a_tuple = requires { T::fields(); }
+            && tuple_like<std::remove_cvref_t<decltype(T::fields())>>;
+
         // True when T::fields() exists and every element of the tuple it returns
         // is a field. A fields() that exists but does not return a tuple reads
         // as "not bindable" rather than failing inside std::tuple_size, so a
@@ -66,11 +81,7 @@ export namespace configuration
         template <typename T>
         consteval bool fields_are_well_formed()
         {
-            if constexpr (!requires { T::fields(); })
-            {
-                return false;
-            }
-            else if constexpr (!requires { std::tuple_size<decltype(T::fields())>::value; })
+            if constexpr (!fields_return_a_tuple<T>)
             {
                 return false;
             }

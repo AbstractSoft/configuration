@@ -233,7 +233,7 @@ export namespace configuration::detail
             // Bind through a value_type local rather than target.back():
             // std::vector<bool> hands out a proxy, not a bool&, and the
             // proxy satisfies none of the branches above.
-            using element_type = typename value_t::value_type;
+            using element_type = value_t::value_type;
 
             const auto count = node.size();
             target.clear();
