@@ -22,6 +22,9 @@ silent integer conversions found in review: copying a moved-from object, a
 `INT64_MAX` on write, and an uncapped recursion in `store()`. v2.0.3 tightens
 the contract: malformed keys throw, character types are rejected, `get` takes
 its default by reference, and reading and writing have separate concepts.
+v2.0.4 changes no API and no behaviour: it drops the fuzz target and the
+superseded planning docs, and widens the clang-tidy set the tree is clean
+under.
 
 ## Why modules here
 

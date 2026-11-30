@@ -6,7 +6,7 @@ interface. CMake plus Ninja, CLion workflow.
 
 ## Version
 
-v2.0.3 — the modules migration, plus the review fixes. It is not header-only
+v2.0.4 — the modules migration, plus the review fixes. It is not header-only
 and it diverges from the LeanPub course code on purpose. The 1.x line (tag
 v1.0.4) is the release that matches the book; do not backport module changes
 into it.
