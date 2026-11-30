@@ -8,6 +8,7 @@ Checks: >
   cppcoreguidelines-init-variables,
   cppcoreguidelines-pro-type-vararg,
   llvm-include-order,
+  misc-use-internal-linkage,
   modernize-type-traits,
   modernize-use-nodiscard,
   performance-faster-string-find,

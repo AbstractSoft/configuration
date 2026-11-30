@@ -35,170 +35,173 @@ namespace fs = std::filesystem;
 
 using configuration::field;
 
-// Bound structs — fields() is the whole obligation
-struct Cache
+namespace
 {
-    bool enabled = true;
-    std::string path = "./cache.db";
-    int64_t default_ttl_seconds = 300;
 
-    [[maybe_unused]] static constexpr auto fields()
+    // Bound structs — fields() is the whole obligation
+    struct Cache
     {
-        return std::tuple{
-            field{"enabled", &Cache::enabled},
-            field{"path", &Cache::path},
-            field{"default_ttl_seconds", &Cache::default_ttl_seconds}
-        };
-    }
-};
+        bool enabled = true;
+        std::string path = "./cache.db";
+        int64_t default_ttl_seconds = 300;
 
-struct Server
-{
-    std::string host = "127.0.0.1";
-    int port = 8080;
-
-    [[maybe_unused]] static constexpr auto fields()
-    {
-        return std::tuple{
-            field{"host", &Server::host},
-            field{"port", &Server::port}
-        };
-    }
-};
-
-struct Account
-{
-    std::string name;
-    std::string imap_server;
-    int port = 0;
-    std::string username;
-    std::string password;
-    std::string save_folder;
-
-    [[maybe_unused]] static constexpr auto fields()
-    {
-        return std::tuple{
-            field{"name", &Account::name},
-            field{"imap_server", &Account::imap_server},
-            field{"port", &Account::port},
-            field{"username", &Account::username},
-            field{"password", &Account::password},
-            field{"save_folder", &Account::save_folder}
-        };
-    }
-};
-
-struct Application
-{
-    Server server;
-    Cache cache;
-
-    [[maybe_unused]] static constexpr auto fields()
-    {
-        return std::tuple{
-            field{"server", &Application::server},
-            field{"cache", &Application::cache}
-        };
-    }
-};
-
-// A self-referential bound type, to drive bind() to an arbitrary depth.
-struct tree_node
-{
-    int value = 0;
-    std::vector<tree_node> children;
-
-    [[maybe_unused]] static constexpr auto fields()
-    {
-        return std::tuple{
-            field{"value", &tree_node::value},
-            field{"children", &tree_node::children}
-        };
-    }
-};
-
-// fields() that exists but does not return a tuple is not a binding: it has to
-// read as "not bindable", not fail inside std::tuple_size.
-struct malformed_fields
-{
-    int value = 0;
-
-    [[maybe_unused]] static int fields()
-    {
-        return 42;
-    }
-};
-
-// The read and write surfaces differ on purpose: a string_view can be stored
-// but not read, because the document owns no string for a view to point at.
-// Character types are rejected on both sides: 'c' is not the number 99.
-static_assert(configuration::detail::readable<std::string>);
-static_assert(!configuration::detail::readable<std::string_view>);
-static_assert(!configuration::detail::readable<const char*>);
-static_assert(!configuration::detail::readable<char>);
-static_assert(configuration::detail::readable<std::vector<bool>>);
-static_assert(!configuration::detail::readable<std::vector<std::string_view>>);
-static_assert(configuration::detail::storable<std::string_view>);
-static_assert(configuration::detail::storable<const char*>);
-static_assert(configuration::detail::storable<std::vector<std::string_view>>);
-static_assert(!configuration::detail::storable<char>);
-static_assert(!configuration::detail::storable<std::vector<char>>);
-static_assert(!configuration::has_fields<malformed_fields>);
-
-// {"root": {"value":1,"children":[{"value":1,"children":[ ...] }]}} nested the
-// given number of levels deep.
-[[nodiscard]] std::string deep_document(const int depth)
-{
-    std::string text = R"({"root": )";
-    for (int index = 0; index < depth; ++index)
-    {
-        text += R"({"value":1,"children":[)";
-    }
-    text += R"({"value":2})";
-    for (int index = 0; index < depth; ++index)
-    {
-        text += "]}";
-    }
-    text += '}';
-    return text;
-}
-
-// Fixture
-class configuration_test : public ::testing::Test
-{
-protected:
-    void SetUp() override
-    {
-        static std::atomic<int> counter{0};
-        const auto unique = std::to_string(counter.fetch_add(1));
-        test_dir = fs::temp_directory_path() / ("config_test_" + unique);
-        fs::create_directories(test_dir);
-        config_path = test_dir / "configuration.json";
-    }
-
-    void TearDown() override
-    {
-        if (fs::exists(test_dir))
+        [[maybe_unused]] static constexpr auto fields()
         {
-            fs::remove_all(test_dir);
+            return std::tuple{
+                field{"enabled", &Cache::enabled},
+                field{"path", &Cache::path},
+                field{"default_ttl_seconds", &Cache::default_ttl_seconds}
+            };
         }
-    }
+    };
 
-    void write_json(nlohmann::json const& json_document) const
+    struct Server
     {
-        std::ofstream file{config_path};
-        file << json_document.dump(4);
-    }
+        std::string host = "127.0.0.1";
+        int port = 8080;
 
-    [[nodiscard]] static nlohmann::json read_saved(const fs::path& path)
+        [[maybe_unused]] static constexpr auto fields()
+        {
+            return std::tuple{
+                field{"host", &Server::host},
+                field{"port", &Server::port}
+            };
+        }
+    };
+
+    struct Account
     {
-        std::ifstream file{path};
-        return nlohmann::json::parse(file);
+        std::string name;
+        std::string imap_server;
+        int port = 0;
+        std::string username;
+        std::string password;
+        std::string save_folder;
+
+        [[maybe_unused]] static constexpr auto fields()
+        {
+            return std::tuple{
+                field{"name", &Account::name},
+                field{"imap_server", &Account::imap_server},
+                field{"port", &Account::port},
+                field{"username", &Account::username},
+                field{"password", &Account::password},
+                field{"save_folder", &Account::save_folder}
+            };
+        }
+    };
+
+    struct Application
+    {
+        Server server;
+        Cache cache;
+
+        [[maybe_unused]] static constexpr auto fields()
+        {
+            return std::tuple{
+                field{"server", &Application::server},
+                field{"cache", &Application::cache}
+            };
+        }
+    };
+
+    // A self-referential bound type, to drive bind() to an arbitrary depth.
+    struct tree_node
+    {
+        int value = 0;
+        std::vector<tree_node> children;
+
+        [[maybe_unused]] static constexpr auto fields()
+        {
+            return std::tuple{
+                field{"value", &tree_node::value},
+                field{"children", &tree_node::children}
+            };
+        }
+    };
+
+    // fields() that exists but does not return a tuple is not a binding: it has to
+    // read as "not bindable", not fail inside std::tuple_size.
+    struct malformed_fields
+    {
+        [[maybe_unused]] static int fields()
+        {
+            return 42;
+        }
+    };
+
+    // The read and write surfaces differ on purpose: a string_view can be stored
+    // but not read, because the document owns no string for a view to point at.
+    // Character types are rejected on both sides: 'c' is not the number 99.
+    static_assert(configuration::detail::readable<std::string>);
+    static_assert(!configuration::detail::readable<std::string_view>);
+    static_assert(!configuration::detail::readable<const char*>);
+    static_assert(!configuration::detail::readable<char>);
+    static_assert(configuration::detail::readable<std::vector<bool>>);
+    static_assert(!configuration::detail::readable<std::vector<std::string_view>>);
+    static_assert(configuration::detail::storable<std::string_view>);
+    static_assert(configuration::detail::storable<const char*>);
+    static_assert(configuration::detail::storable<std::vector<std::string_view>>);
+    static_assert(!configuration::detail::storable<char>);
+    static_assert(!configuration::detail::storable<std::vector<char>>);
+    static_assert(!configuration::has_fields<malformed_fields>);
+
+    // {"root": {"value":1,"children":[{"value":1,"children":[ ...] }]}} nested the
+    // given number of levels deep.
+    [[nodiscard]] std::string deep_document(const int depth)
+    {
+        std::string text = R"({"root": )";
+        for (int index = 0; index < depth; ++index)
+        {
+            text += R"({"value":1,"children":[)";
+        }
+        text += R"({"value":2})";
+        for (int index = 0; index < depth; ++index)
+        {
+            text += "]}";
+        }
+        text += '}';
+        return text;
     }
 
-    fs::path test_dir;
-    fs::path config_path;
-};
+    // Fixture
+    class configuration_test : public ::testing::Test
+    {
+    protected:
+        void SetUp() override
+        {
+            static std::atomic<int> counter{0};
+            const auto unique = std::to_string(counter.fetch_add(1));
+            test_dir = fs::temp_directory_path() / ("config_test_" + unique);
+            fs::create_directories(test_dir);
+            config_path = test_dir / "configuration.json";
+        }
+
+        void TearDown() override
+        {
+            if (fs::exists(test_dir))
+            {
+                fs::remove_all(test_dir);
+            }
+        }
+
+        void write_json(nlohmann::json const& json_document) const
+        {
+            std::ofstream file{config_path};
+            file << json_document.dump(4);
+        }
+
+        [[nodiscard]] static nlohmann::json read_saved(const fs::path& path)
+        {
+            std::ifstream file{path};
+            return nlohmann::json::parse(file);
+        }
+
+        fs::path test_dir;
+        fs::path config_path;
+    };
+
+} // namespace
 
 // Reading primitives
 TEST_F(configuration_test, GetPrimitiveTypes)
@@ -657,7 +660,7 @@ TEST_F(configuration_test, OverflowInsideAnObjectAlsoThrowsConfigurationError)
 // writing truncates it: serialising first is what keeps the old file alive.
 TEST_F(configuration_test, InvalidUtf8OnSaveThrowsAndKeepsTheOldFile)
 {
-    const std::string original = R"({"keepme": 1})";
+    constexpr std::string_view original{R"({"keepme": 1})"};
     std::ofstream{config_path} << original;
 
     int attempts = 0;

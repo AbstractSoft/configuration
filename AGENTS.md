@@ -92,7 +92,10 @@ moved-from state, the write APIs and saving. CTest case
 - `src/configuration_impl.cpp` — module implementation unit. The only file in
   the project that includes `nlohmann/json.hpp`, in its global module fragment
 
-- `tests/configuration_test.cpp` — unit tests (synthetic JSON, temp files)
+- `tests/configuration_test.cpp` — unit tests (synthetic JSON, temp files). Its
+  bound structs, helper functions and the fixture live in one anonymous
+  namespace: nothing there needs external linkage, and internal linkage keeps
+  the names out of any other translation unit
 - `tests/consumer_smoke.cpp` — the firewall guard, see below
 - `CMakeLists.txt` — CMake 3.30+, FetchContent for nlohmann/json v3.11.3
   (private) + GoogleTest v1.14.0 (tests only)
@@ -206,8 +209,9 @@ handles over the parsed tree.
 the listed rules apply: `bugprone-branch-clone`, `bugprone-exception-escape`,
 `bugprone-unchecked-optional-access`, `bugprone-use-after-move`,
 `cppcoreguidelines-init-variables`, `cppcoreguidelines-pro-type-vararg`,
-`llvm-include-order`, `modernize-type-traits`, `modernize-use-nodiscard`,
-`performance-faster-string-find`, `readability-braces-around-statements`,
+`llvm-include-order`, `misc-use-internal-linkage`, `modernize-type-traits`,
+`modernize-use-nodiscard`, `performance-faster-string-find`,
+`readability-braces-around-statements`,
 `readability-container-contains`, `readability-convert-member-functions-to-static`,
 `readability-identifier-length` (min 2 chars for variables, parameters, loop
 counters, exceptions, bindings), `readability-make-member-function-const`,
