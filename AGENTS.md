@@ -322,8 +322,28 @@ after a rebuild is clean. Do not write down a "tool bug" before checking this.
   scripts.
 - gtest matchers such as `HasSubstr` need `<gmock/gmock.h>`, not just
   `gtest/gtest.h`.
-- `compile_commands.json` is gitignored — copy from
-  `cmake-build-debug/compile_commands.json` after regenerating CMake.
+- `compile_commands.json` at the repository root is the file clangd and
+  clang-tidy find first, because they search the source's own directory and then
+  its parents. It is gitignored, and a stale copy is worse than none: the one
+  that sat here from the header-only era had five entries and no entry for any
+  `src/*.cppm` or `configuration_impl.cpp`, so the IDE analysed those files with
+  fallback flags — C++20 and no module map — and reported impossible things:
+  `Variable 'current' is not initialized` on an initialized pointer, "member
+  function can be made const", "no type named 'readable'". The C++20 fallback
+  also breaks on the C++23 standard library, e.g. `std::string_view::contains`,
+  which makes the whole enclosing function fail to parse.
+  Refresh it after every configure:
+  `cp build/debug/compile_commands.json .`
+  It must stay out of git — the paths are absolute and machine-specific. It was
+  tracked once, in `21b89cf`, which is how a stale copy reached every clone; the
+  `.gitignore` rule in `632536c` came too late to apply to a tracked file, so it
+  was removed from the index later.
+- After refreshing it, delete the IDE's module PCMs or it keeps analysing with
+  the old ones: `find ~/Library/Caches/JetBrains -type d -name cpp20 -path
+  "*clangd_modules*"`. A `cpp20` directory holding `configuration-*.pcm` means
+  the project was analysed at the wrong standard. The cache rebuilds on next
+  open. Do the same for clang-tidy inside the build tree: if it reports a name
+  that exists, rebuild and run again before believing it.
 - Field names must be string literals with static storage duration: they are
   held as `std::string_view`, so a temporary `std::string` would dangle.
 - `configuration(path)` loads and parses eagerly. `configuration()` reads
